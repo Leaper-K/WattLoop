@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">WattLoop</string>
+    <string name="tagline">5KM SMART TRAINER CIRCUIT</string>
+    <string name="start_race">START 5KM RACE</string>
+    <string name="new_circuit">NEW SEED</string>
+    <string name="scan_trainer">CONNECT TRAINER</string>
+    <string name="disconnect_trainer">DISCONNECT</string>
+    <string name="ble_scanning">Scanning for FTMS / CSC trainers…</string>
+    <string name="ble_connected_label">BLE CONNECTED</string>
+    <string name="manual_pedals_label">ON-SCREEN PEDALS</string>
+    <string name="power_unit">W</string>
+    <string name="cadence_unit">RPM</string>
+    <string name="speed_unit">KM/H</string>
+    <string name="grade_label">GRADE</string>
+    <string name="standings_title">STANDINGS</string>
+    <string name="records_title">5KM RECORDS</string>
+    <string name="finish_title">FINISH!</string>
+    <string name="race_again">RACE AGAIN</string>
+    <string name="back_to_paddock">PADDOCK</string>
+</resources>

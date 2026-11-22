@@ -1,0 +1,262 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 20 &&
+             data.ftpWatts is int && data.ftpWatts >= 80 && data.ftpWatts <= 600 &&
+             data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 24 &&
+             data.eyewear is string && data.eyewear.size() >= 1 && data.eyewear.size() <= 24 &&
+             data.hairStyle is string && data.hairStyle.size() >= 1 && data.hairStyle.size() <= 24 &&
+             data.skinTone is string && data.skinTone.size() >= 1 && data.skinTone.size() <= 24 &&
+             data.jerseyColor is string && data.jerseyColor.size() >= 1 && data.jerseyColor.size() <= 24 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRaceRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.lapId is string && data.lapId.size() >= 1 && data.lapId.size() <= 40 &&
+             data.lapName is string && data.lapName.size() >= 1 && data.lapName.size() <= 50 &&
+             data.biomeName is string && data.biomeName.size() >= 1 && data.biomeName.size() <= 40 &&
+             data.raceMode in ['CIRCUIT_5KM', 'TIME_TRIAL_20KM', 'POINTS_RACE_5LAPS', 'KOM_CHALLENGE'] &&
+             data.distanceKm is int && data.distanceKm >= 1 && data.distanceKm <= 100 &&
+             data.seed is int && data.seed >= 0 &&
+             data.rank is int && data.rank >= 1 && data.rank <= 10 &&
+             data.finishTimeMs is int && data.finishTimeMs >= 1 && data.finishTimeMs <= 86400000 &&
+             data.avgWatts is int && data.avgWatts >= 0 && data.avgWatts <= 2500 &&
+             data.avgCadenceRpm is int && data.avgCadenceRpm >= 0 && data.avgCadenceRpm <= 250 &&
+             data.maxSpeedKmh is number && data.maxSpeedKmh >= 0 && data.maxSpeedKmh <= 150 &&
+             data.avgHeartRateBpm is int && data.avgHeartRateBpm >= 0 && data.avgHeartRateBpm <= 250 &&
+             data.maxHeartRateBpm is int && data.maxHeartRateBpm >= 0 && data.maxHeartRateBpm <= 250 &&
+             data.sarcasticComment is string && data.sarcasticComment.size() <= 280 &&
+             data.usedBleTrainer is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLeagueEntry(entry) {
+      return entry is map &&
+             entry.keys().hasAll(['nickname', 'best5kmMs', 'best20kmMs', 'bestWatts', 'ftpWatts', 'totalRaces', 'jerseyColor', 'lastLapName']) &&
+             entry.keys().hasOnly(['nickname', 'best5kmMs', 'best20kmMs', 'bestWatts', 'ftpWatts', 'totalRaces', 'jerseyColor', 'lastLapName']) &&
+             entry.nickname is string && entry.nickname.size() >= 1 && entry.nickname.size() <= 20 &&
+             entry.best5kmMs is int && entry.best5kmMs >= 0 && entry.best5kmMs <= 86400000 &&
+             entry.best20kmMs is int && entry.best20kmMs >= 0 && entry.best20kmMs <= 86400000 &&
+             entry.bestWatts is int && entry.bestWatts >= 0 && entry.bestWatts <= 2500 &&
+             entry.ftpWatts is int && entry.ftpWatts >= 80 && entry.ftpWatts <= 600 &&
+             entry.totalRaces is int && entry.totalRaces >= 0 && entry.totalRaces <= 100000 &&
+             entry.jerseyColor is string && entry.jerseyColor.size() >= 1 && entry.jerseyColor.size() <= 24 &&
+             entry.lastLapName is string && entry.lastLapName.size() <= 50;
+    }
+
+    function isValidLeague(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 12 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string &&
+             data.standings is map && data.standings.keys().size() <= 20 &&
+             (!(request.auth.uid in data.standings) || isValidLeagueEntry(data.standings[request.auth.uid])) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomPlayer(p) {
+      return p is map &&
+             p.keys().hasAll(['nickname', 'shortTag', 'jerseyColor', 'ftpWatts', 'distanceMeters', 'speedMps', 'powerWatts', 'cadenceRpm', 'finished', 'finishTimeMs', 'ready']) &&
+             p.keys().hasOnly(['nickname', 'shortTag', 'jerseyColor', 'ftpWatts', 'distanceMeters', 'speedMps', 'powerWatts', 'cadenceRpm', 'finished', 'finishTimeMs', 'ready', 'isSpeaking', 'voiceMuted']) &&
+             p.nickname is string && p.nickname.size() >= 1 && p.nickname.size() <= 20 &&
+             p.shortTag is string && p.shortTag.size() >= 1 && p.shortTag.size() <= 6 &&
+             p.jerseyColor is string && p.jerseyColor.size() >= 1 && p.jerseyColor.size() <= 24 &&
+             p.ftpWatts is int && p.ftpWatts >= 80 && p.ftpWatts <= 600 &&
+             p.distanceMeters is number && p.distanceMeters >= 0 && p.distanceMeters <= 30000 &&
+             p.speedMps is number && p.speedMps >= 0 && p.speedMps <= 40 &&
+             p.powerWatts is int && p.powerWatts >= 0 && p.powerWatts <= 2500 &&
+             p.cadenceRpm is int && p.cadenceRpm >= 0 && p.cadenceRpm <= 250 &&
+             p.finished is bool &&
+             p.finishTimeMs is int && p.finishTimeMs >= 0 && p.finishTimeMs <= 86400000 &&
+             p.ready is bool &&
+             (!('isSpeaking' in p) || p.isSpeaking is bool) &&
+             (!('voiceMuted' in p) || p.voiceMuted is bool);
+    }
+
+    function isValidRaceRoom(data) {
+      return data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 12 &&
+             data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.status in ['LOBBY', 'RACING', 'FINISHED'] &&
+             data.lapId is string && data.lapId.size() >= 1 && data.lapId.size() <= 40 &&
+             data.biomeName is string && data.biomeName.size() >= 1 && data.biomeName.size() <= 40 &&
+             data.raceMode in ['CIRCUIT_5KM', 'TIME_TRIAL_20KM', 'POINTS_RACE_5LAPS', 'KOM_CHALLENGE'] &&
+             data.seed is int && data.seed >= 0 &&
+             data.maxPlayers == 5 &&
+             data.playerUids is list && data.playerUids.size() >= 1 && data.playerUids.size() <= 5 &&
+             data.playerUids[0] is string &&
+             data.players is map && data.players.keys().size() <= 5 &&
+             (!(request.auth.uid in data.players) || isValidRoomPlayer(data.players[request.auth.uid])) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'nickname', 'ftpWatts', 'vibe', 'eyewear', 'hairStyle', 'skinTone', 'jerseyColor', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'ftpWatts', 'vibe', 'eyewear', 'hairStyle', 'skinTone', 'jerseyColor', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'ftpWatts', 'vibe', 'eyewear', 'hairStyle', 'skinTone', 'jerseyColor', 'updatedAt']);
+      allow delete: if isOwner(userId);
+
+      match /race_records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'lapId', 'lapName', 'biomeName', 'raceMode', 'distanceKm',
+                           'seed', 'rank', 'finishTimeMs', 'avgWatts', 'avgCadenceRpm',
+                           'maxSpeedKmh', 'avgHeartRateBpm', 'maxHeartRateBpm',
+                           'sarcasticComment', 'usedBleTrainer', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'lapId', 'lapName', 'biomeName', 'raceMode', 'distanceKm',
+                           'seed', 'rank', 'finishTimeMs', 'avgWatts', 'avgCadenceRpm',
+                           'maxSpeedKmh', 'avgHeartRateBpm', 'maxHeartRateBpm',
+                           'sarcasticComment', 'usedBleTrainer', 'createdAt'
+                         ]) &&
+                         isValidRaceRecord(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+    }
+
+    match /leagues/{leagueId} {
+      allow get: if isSignedIn() && isValidId(leagueId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() &&
+                       isValidId(leagueId) &&
+                       incoming().joinCode == leagueId &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid] &&
+                       incoming().standings.keys().hasOnly([request.auth.uid]) &&
+                       incoming().keys().hasAll(['name', 'joinCode', 'ownerId', 'memberUids', 'standings', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'joinCode', 'ownerId', 'memberUids', 'standings', 'createdAt', 'updatedAt']) &&
+                       isValidLeague(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(leagueId) &&
+                       isValidLeague(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().joinCode == existing().joinCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Join league
+                         (!(request.auth.uid in existing().memberUids) &&
+                          (request.auth.uid in incoming().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'standings', 'updatedAt']) &&
+                          incoming().standings.diff(existing().standings).affectedKeys().hasOnly([request.auth.uid])) ||
+                         // Action 2: Post or update own member score entry
+                         ((request.auth.uid in existing().memberUids) &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['standings', 'updatedAt']) &&
+                          incoming().standings.diff(existing().standings).affectedKeys().hasOnly([request.auth.uid])) ||
+                         // Action 3: Owner updates league name
+                         (request.auth.uid == existing().ownerId &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(leagueId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /race_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && request.auth.uid in existing().playerUids;
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().roomCode == roomId &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().status == 'LOBBY' &&
+                       incoming().playerUids == [request.auth.uid] &&
+                       incoming().players.keys().hasOnly([request.auth.uid]) &&
+                       incoming().keys().hasAll([
+                         'roomCode', 'hostId', 'status', 'lapId', 'biomeName', 'raceMode',
+                         'seed', 'maxPlayers', 'playerUids', 'players', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode', 'hostId', 'status', 'lapId', 'biomeName', 'raceMode',
+                         'seed', 'maxPlayers', 'playerUids', 'players', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRaceRoom(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidRaceRoom(incoming()) &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().maxPlayers == existing().maxPlayers &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status != 'FINISHED' && (
+                         // Action 1: Join lobby (max 5 players)
+                         (existing().status == 'LOBBY' &&
+                          !(request.auth.uid in existing().playerUids) &&
+                          (request.auth.uid in incoming().playerUids) &&
+                          incoming().playerUids.size() == existing().playerUids.size() + 1 &&
+                          incoming().playerUids.size() <= 5 &&
+                          incoming().playerUids.hasAll(existing().playerUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'players', 'updatedAt']) &&
+                          incoming().players.diff(existing().players).affectedKeys().hasOnly([request.auth.uid])) ||
+                         // Action 2: Player updates only their own live telemetry/ready status
+                         ((request.auth.uid in existing().playerUids) &&
+                          incoming().playerUids == existing().playerUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['players', 'updatedAt']) &&
+                          incoming().players.diff(existing().players).affectedKeys().hasOnly([request.auth.uid])) ||
+                         // Action 3: Player leaves lobby or race
+                         ((request.auth.uid in existing().playerUids) &&
+                          !(request.auth.uid in incoming().playerUids) &&
+                          incoming().playerUids.size() == existing().playerUids.size() - 1 &&
+                          existing().playerUids.hasAll(incoming().playerUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'players', 'updatedAt']) &&
+                          incoming().players.diff(existing().players).affectedKeys().hasOnly([request.auth.uid])) ||
+                         // Action 4: Host transitions race state LOBBY -> RACING -> FINISHED
+                         (request.auth.uid == existing().hostId &&
+                          incoming().playerUids == existing().playerUids &&
+                          ((existing().status == 'LOBBY' && incoming().status == 'RACING') ||
+                           (existing().status == 'RACING' && incoming().status == 'FINISHED')) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostId == request.auth.uid;
+    }
+  }
+}

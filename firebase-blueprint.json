@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "CloudUserProfile": {
+      "title": "CloudUserProfile",
+      "description": "Authenticated rider profile, cartoon avatar customization, and FTP.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "nickname": { "type": "string", "description": "Display nickname (1-20 chars)." },
+        "ftpWatts": { "type": "integer", "description": "Rider FTP in watts (80-600)." },
+        "vibe": { "type": "string", "description": "AvatarVibe enum name." },
+        "eyewear": { "type": "string", "description": "AvatarEyewear enum name." },
+        "hairStyle": { "type": "string", "description": "AvatarHairStyle enum name." },
+        "skinTone": { "type": "string", "description": "AvatarSkinTone enum name." },
+        "jerseyColor": { "type": "string", "description": "AvatarJerseyColor enum name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "nickname", "ftpWatts", "vibe", "eyewear", "hairStyle", "skinTone", "jerseyColor", "createdAt", "updatedAt"]
+    },
+    "CloudRaceRecord": {
+      "title": "CloudRaceRecord",
+      "description": "Completed solo or online race telemetry and finish record for a rider.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "lapId": { "type": "string", "description": "StandardLap id or CUSTOM_SEED." },
+        "lapName": { "type": "string", "description": "Comical lap name or biome track label." },
+        "biomeName": { "type": "string", "description": "Visual biome name." },
+        "raceMode": { "type": "string", "enum": ["CIRCUIT_5KM", "TIME_TRIAL_20KM", "POINTS_RACE_5LAPS", "KOM_CHALLENGE"] },
+        "distanceKm": { "type": "integer", "description": "Total race distance in km (5 or 20)." },
+        "seed": { "type": "integer", "description": "Circuit geometry seed." },
+        "rank": { "type": "integer", "description": "Finishing position (1-10)." },
+        "finishTimeMs": { "type": "integer", "description": "Elapsed finish time in milliseconds." },
+        "avgWatts": { "type": "integer", "description": "Average power output in watts." },
+        "avgCadenceRpm": { "type": "integer", "description": "Average cadence in RPM." },
+        "maxSpeedKmh": { "type": "number", "description": "Top speed in km/h." },
+        "avgHeartRateBpm": { "type": "integer", "description": "Average heart rate in BPM." },
+        "maxHeartRateBpm": { "type": "integer", "description": "Peak heart rate in BPM." },
+        "sarcasticComment": { "type": "string", "description": "Post-race witty sarcastic commentary." },
+        "usedBleTrainer": { "type": "boolean", "description": "Whether a live BLE smart trainer was used." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": [
+        "userId", "lapId", "lapName", "biomeName", "raceMode", "distanceKm",
+        "seed", "rank", "finishTimeMs", "avgWatts", "avgCadenceRpm",
+        "maxSpeedKmh", "avgHeartRateBpm", "maxHeartRateBpm",
+        "sarcasticComment", "usedBleTrainer", "createdAt"
+      ]
+    },
+    "League": {
+      "title": "League",
+      "description": "User cycling league with shareable join code and per-member best records map.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "League display name." },
+        "joinCode": { "type": "string", "description": "Uppercase join code matching document ID." },
+        "ownerId": { "type": "string", "description": "League creator Firebase Auth UID." },
+        "memberUids": { "type": "array", "description": "Up to 20 member UIDs." },
+        "standings": { "type": "object", "description": "Map keyed by member UID containing best time/watts summary." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["name", "joinCode", "ownerId", "memberUids", "standings", "createdAt", "updatedAt"]
+    },
+    "RaceRoom": {
+      "title": "RaceRoom",
+      "description": "Multiplayer group race room supporting up to 5 concurrent riders.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "description": "Room code matching document ID." },
+        "hostId": { "type": "string", "description": "Host Firebase Auth UID." },
+        "status": { "type": "string", "enum": ["LOBBY", "RACING", "FINISHED"] },
+        "lapId": { "type": "string", "description": "StandardLap id." },
+        "biomeName": { "type": "string", "description": "CircuitBiome enum name." },
+        "raceMode": { "type": "string", "enum": ["CIRCUIT_5KM", "TIME_TRIAL_20KM", "POINTS_RACE_5LAPS", "KOM_CHALLENGE"] },
+        "seed": { "type": "integer", "description": "Circuit seed." },
+        "maxPlayers": { "type": "integer", "description": "Maximum players allowed (5)." },
+        "playerUids": { "type": "array", "description": "Up to 5 joined rider UIDs." },
+        "players": { "type": "object", "description": "Map keyed by rider UID containing live race telemetry." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "roomCode", "hostId", "status", "lapId", "biomeName", "raceMode",
+        "seed", "maxPlayers", "playerUids", "players", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/CloudUserProfile" },
+      "description": "Authenticated rider profile and cartoon face settings."
+    },
+    "/users/{userId}/race_records/{recordId}": {
+      "schema": { "$ref": "#/entities/CloudRaceRecord" },
+      "description": "Personal cloud race high scores and telemetry logs."
+    },
+    "/leagues/{leagueId}": {
+      "schema": { "$ref": "#/entities/League" },
+      "description": "User cycling leagues for comparing high scores and exporting standings."
+    },
+    "/race_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/RaceRoom" },
+      "description": "Real-time group race lobbies and live telemetry rooms (max 5 players)."
+    }
+  }
+}

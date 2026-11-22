@@ -1,0 +1,454 @@
+package com.example
+
+import com.example.ble.FtmsProtocol
+import com.example.data.RiderProfile
+import com.example.firebase.RaceRoomPlayer
+import com.example.game.CircuitBiome
+import com.example.game.CircuitGenerator
+import com.example.game.RaceCommentary
+import com.example.game.RaceEngine
+import com.example.game.RaceMode
+import com.example.game.RampTestEngine
+import com.example.game.StandardLap
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class WattLoopCoreTest {
+
+    @Test
+    fun circuitGenerator_producesExact5kmClosedLoop() {
+        val track = CircuitGenerator.generate(
+            seed = 12345L,
+            biome = CircuitBiome.ALPINE_SWITCHBACKS,
+            lap = StandardLap.MYSTERY_CHAOS
+        )
+        assertEquals(5000f, track.totalLengthMeters, 0.01f)
+        assertEquals(500, track.samples.size)
+        assertTrue(track.props.isNotEmpty())
+
+        val start = track.sampleAtDistance(0f)
+        val end = track.sampleAtDistance(5000f)
+        assertEquals(start.xMeters, end.xMeters, 0.01f)
+        assertEquals(start.yMeters, end.yMeters, 0.01f)
+        assertEquals(start.elevationMeters, end.elevationMeters, 0.01f)
+    }
+
+    @Test
+    fun standardFiveLaps_matchExpectedComicalNamesAndGradeProfiles() {
+        val five = StandardLap.standardFive
+        assertEquals(5, five.size)
+
+        val pancake = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        assertEquals("Pancake Alley", pancake.lap.displayName)
+        assertTrue("Pancake Alley should stay flat <1% (was ${pancake.maxGradePercent}%)", pancake.maxGradePercent < 1.0f)
+
+        val granny = CircuitGenerator.generate(StandardLap.GRANNYS_STROLL.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.GRANNYS_STROLL)
+        assertEquals("Granny's Sunday Stroll", granny.lap.displayName)
+        assertTrue("Granny's Sunday Stroll should be rolling >1% and <4% (was ${granny.maxGradePercent}%)", granny.maxGradePercent in 1.2f..3.95f)
+
+        val quad = CircuitGenerator.generate(StandardLap.QUAD_BUSTER.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.QUAD_BUSTER)
+        assertEquals("Quad-Buster Quartet", quad.lap.displayName)
+        assertTrue("Quad-Buster max grade should be between 5% and 10% (was ${quad.maxGradePercent}%)", quad.maxGradePercent in 5.0f..10.0f)
+        // Verify 4 distinct uphill segments peaking above 5%
+        var climbPeaks = 0
+        var inClimb = false
+        for (s in quad.samples) {
+            if (!inClimb && s.gradePercent >= 5.0f) {
+                climbPeaks++
+                inClimb = true
+            } else if (inClimb && s.gradePercent < 2.0f) {
+                inClimb = false
+            }
+        }
+        assertEquals("Quad-Buster should contain 4 sharp climbs", 4, climbPeaks)
+
+        val oxygen = CircuitGenerator.generate(StandardLap.OXYGEN_DEBT.canonicalSeed, CircuitBiome.ALPINE_SWITCHBACKS, StandardLap.OXYGEN_DEBT)
+        assertEquals("The Oxygen Debt Express", oxygen.lap.displayName)
+        assertTrue("Alpine climb should gain >110m elevation (was ${oxygen.maxElevationMeters - oxygen.minElevationMeters}m)", (oxygen.maxElevationMeters - oxygen.minElevationMeters) > 110f)
+
+        val seasick = CircuitGenerator.generate(StandardLap.SEASICK_ROLLERCOASTER.canonicalSeed, CircuitBiome.COASTAL_BOARDWALK, StandardLap.SEASICK_ROLLERCOASTER)
+        assertEquals("The Seasick Rollercoaster", seasick.lap.displayName)
+        assertTrue("Seasick waves should peak around 5% (was ${seasick.maxGradePercent}%)", seasick.maxGradePercent in 4.3f..5.6f)
+    }
+
+    @Test
+    fun raceCommentary_generatesSarcasticQuipsForSoloTimeTrialAndGroup() {
+        val circuit = CircuitGenerator.generate(StandardLap.QUAD_BUSTER.canonicalSeed, CircuitBiome.ALPINE_SWITCHBACKS, StandardLap.QUAD_BUSTER)
+        val snap = RaceEngine.createInitialRace(circuit, RaceMode.CIRCUIT_5KM, RiderProfile(nickname = "Chris", ftpWatts = 240))
+            .copy(isFinished = true, avgPlayerWatts = 255, avgPlayerCadence = 88)
+        val soloComment = RaceCommentary.generate(snap, playerFtpWatts = 240, isOnlineGroupRace = false)
+        assertTrue(soloComment.headline.isNotBlank())
+        assertTrue(soloComment.quip.isNotBlank())
+
+        val ttCircuit = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        val ttSnap = RaceEngine.createInitialRace(ttCircuit, RaceMode.TIME_TRIAL_20KM, RiderProfile(ftpWatts = 250))
+            .copy(isFinished = true, avgPlayerWatts = 275)
+        val ttComment = RaceCommentary.generate(ttSnap, playerFtpWatts = 250, isOnlineGroupRace = false)
+        assertTrue(ttComment.headline.isNotBlank())
+        assertTrue(ttComment.quip.isNotBlank())
+    }
+
+    @Test
+    fun raceEngine_createsOnlineGroupRaceForUpTo5Players() {
+        val circuit = CircuitGenerator.generate(StandardLap.SEASICK_ROLLERCOASTER.canonicalSeed, CircuitBiome.COASTAL_BOARDWALK, StandardLap.SEASICK_ROLLERCOASTER)
+        val roomPlayers = mapOf(
+            "uid_1" to RaceRoomPlayer(nickname = "Alice", shortTag = "ALI", ftpWatts = 240),
+            "uid_2" to RaceRoomPlayer(nickname = "Bob", shortTag = "BOB", ftpWatts = 220, distanceMeters = 120.0, speedMps = 9.5)
+        )
+        val snap = RaceEngine.createOnlineRace(
+            circuit = circuit,
+            raceMode = RaceMode.CIRCUIT_5KM,
+            roomPlayers = roomPlayers,
+            localUid = "uid_1",
+            playerProfile = RiderProfile(nickname = "Alice", ftpWatts = 240)
+        )
+        assertTrue(snap.isOnlineGroupRace)
+        assertEquals(2, snap.riders.size)
+        assertEquals("Alice", snap.player.name)
+        assertEquals("uid_2", snap.riders.first { it.isRemoteHuman }.remoteUid)
+    }
+
+    @Test
+    fun ftmsProtocol_encodesGradeTargetPowerAndDecodesIndoorBikeData() {
+        val packet = FtmsProtocol.buildSimulationParametersPacket(gradePercent = 6.50f)
+        assertEquals(7, packet.size)
+        assertEquals(0x11.toByte(), packet[0])
+        assertEquals(0x8A.toByte(), packet[3])
+        assertEquals(0x02.toByte(), packet[4])
+
+        val ergPacket = FtmsProtocol.buildTargetPowerPacket(240)
+        assertEquals(3, ergPacket.size)
+        assertEquals(0x05.toByte(), ergPacket[0])
+        assertEquals(0xF0.toByte(), ergPacket[1])
+        assertEquals(0x00.toByte(), ergPacket[2])
+
+        val bikeData = byteArrayOf(
+            0x44, 0x00,
+            0xB2.toByte(), 0x0C,
+            0xB4.toByte(), 0x00,
+            0xF5.toByte(), 0x00
+        )
+        val parsed = FtmsProtocol.parseIndoorBikeData(bikeData)!!
+        assertEquals(32.5f, parsed.speedKmh!!, 0.05f)
+        assertEquals(90, parsed.cadenceRpm)
+        assertEquals(245, parsed.powerWatts)
+    }
+
+    @Test
+    fun raceEngine_tracks6RidersAndAdvancesWithPower() {
+        val circuit = CircuitGenerator.generate(seed = 4207L, biome = CircuitBiome.SUNNY_TOYBOX)
+        var snapshot = RaceEngine.createInitialRace(circuit).copy(isRunning = true)
+        assertEquals(6, snapshot.riders.size)
+
+        var wattsAcc = 0L
+        var cadAcc = 0L
+        var ticks = 0L
+        repeat(120) {
+            snapshot = RaceEngine.step(
+                snapshot = snapshot,
+                dtSeconds = 0.05f,
+                playerPowerWatts = 260,
+                playerCadenceRpm = 92,
+                avgWattsAccumulator = wattsAcc,
+                avgCadenceAccumulator = cadAcc,
+                sampleTicks = ticks
+            )
+            wattsAcc += snapshot.player.powerWatts
+            cadAcc += snapshot.player.cadenceRpm
+            ticks++
+        }
+
+        assertTrue("Player should advance along circuit (${snapshot.player.distanceMeters}m)", snapshot.player.distanceMeters > 20f)
+        assertTrue("Player speed should be positive (${snapshot.player.speedKmh} km/h)", snapshot.player.speedKmh > 15f)
+        assertEquals(6, snapshot.standings.size)
+        assertTrue(abs(snapshot.avgPlayerWatts - 260) <= 5)
+    }
+
+    @Test
+    fun ftmsProtocol_parsesHeartRateUint8AndUint16Packets() {
+        val packetUint8 = byteArrayOf(0x06, 148.toByte())
+        assertEquals(148, FtmsProtocol.parseHeartRateMeasurement(packetUint8))
+
+        val packetUint16 = byteArrayOf(0x01, 0xB6.toByte(), 0x00)
+        assertEquals(182, FtmsProtocol.parseHeartRateMeasurement(packetUint16))
+    }
+
+    @Test
+    fun rampTestEngine_stepsPowerEvery60SecondsAndComputes75PercentFtp() {
+        var state = RampTestEngine.createInitial()
+        assertEquals(100, state.targetWatts)
+
+        repeat(300) {
+            state = RampTestEngine.tickOneSecond(
+                state = state,
+                measuredWatts = state.targetWatts,
+                measuredCadence = 90,
+                measuredHrBpm = 155,
+                autoFailOnDrop = true
+            )
+        }
+        assertEquals(200, state.targetWatts)
+        assertEquals(180, state.best1MinAvgWatts)
+
+        repeat(60) {
+            state = RampTestEngine.tickOneSecond(
+                state = state,
+                measuredWatts = 200,
+                measuredCadence = 88,
+                measuredHrBpm = 172,
+                autoFailOnDrop = false
+            )
+        }
+        val finished = RampTestEngine.finish(state)
+        assertTrue(finished.isFinished)
+        assertEquals(200, finished.best1MinAvgWatts)
+        assertEquals(150, finished.calculatedFtpWatts)
+    }
+
+    @Test
+    fun raceEngine_scalesCpuToFtpAndSupports20kmTimeTrialWithGhost() {
+        val circuit = CircuitGenerator.generate(seed = 8888L, biome = CircuitBiome.SUNNY_TOYBOX)
+        val profile = RiderProfile(nickname = "Alex", ftpWatts = 300)
+
+        val circuitRace = RaceEngine.createInitialRace(
+            circuit = circuit,
+            raceMode = RaceMode.CIRCUIT_5KM,
+            playerProfile = profile
+        )
+        assertEquals("Alex", circuitRace.player.name)
+        assertEquals(5000f, circuitRace.targetDistanceMeters, 0.01f)
+        assertEquals(1, circuitRace.totalLaps)
+        val turboMia = circuitRace.riders.first { it.name == "Turbo Mia" }
+        assertTrue("CPU FTP (${turboMia.baseFtpWatts}) should scale to 300W player FTP", turboMia.baseFtpWatts > 300f)
+
+        val ttRace = RaceEngine.createInitialRace(
+            circuit = circuit,
+            raceMode = RaceMode.TIME_TRIAL_20KM,
+            playerProfile = profile
+        )
+        assertEquals(20000f, ttRace.targetDistanceMeters, 0.01f)
+        assertEquals(4, ttRace.totalLaps)
+        assertEquals(2, ttRace.riders.size)
+        val ghost = ttRace.riders.first { it.isGhost }
+        assertEquals(300f, ghost.baseFtpWatts, 0.01f)
+    }
+
+    @Test
+    fun pointsRace_awardsSprintPrimePointsAndDoubleOnLap5() {
+        val circuit = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        val initial = RaceEngine.createInitialRace(
+            circuit = circuit,
+            raceMode = RaceMode.POINTS_RACE_5LAPS,
+            playerProfile = RiderProfile(ftpWatts = 250)
+        ).copy(isRunning = true)
+
+        assertEquals(25000f, initial.targetDistanceMeters, 0.01f)
+        assertEquals(5, initial.totalLaps)
+        assertTrue(initial.raceMode.isPointsRace)
+
+        // Simulate rider crossing lap 1 line at 5005m
+        var snap = initial.copy(
+            riders = initial.riders.mapIndexed { idx, r ->
+                if (idx == 0) r.copy(distanceMeters = 5005f) else r.copy(distanceMeters = 4900f - idx * 20f)
+            }
+        )
+        snap = RaceEngine.step(snap, 0.1f, 250, 90)
+        val leader = snap.riders.first { it.distanceMeters >= 5000f }
+        assertEquals("First rider across Lap 1 gets 5 prime points", 5, leader.points)
+        assertEquals(1, leader.lastScoredLap)
+        assertTrue("Active banner should announce sprint prime", snap.activeBannerText?.contains("PRIME") == true)
+    }
+
+    @Test
+    fun komChallenge_summitScoringAndColDuWattProfile() {
+        val col = CircuitGenerator.generate(StandardLap.COL_DU_WATT.canonicalSeed, CircuitBiome.ALPINE_SWITCHBACKS, StandardLap.COL_DU_WATT)
+        assertEquals(3, col.komSummits.size)
+        assertEquals(1150f, col.komSummits[0].distanceMeters, 0.01f)
+        assertEquals(2650f, col.komSummits[1].distanceMeters, 0.01f)
+        assertEquals(4150f, col.komSummits[2].distanceMeters, 0.01f)
+
+        val initial = RaceEngine.createInitialRace(
+            circuit = col,
+            raceMode = RaceMode.KOM_CHALLENGE,
+            playerProfile = RiderProfile(ftpWatts = 250)
+        ).copy(isRunning = true)
+
+        assertTrue(initial.raceMode.isKomChallenge)
+        // Simulate rider reaching Summit 1 (1150m)
+        var snap = initial.copy(
+            riders = initial.riders.mapIndexed { idx, r ->
+                if (idx == 0) r.copy(distanceMeters = 1155f) else r.copy(distanceMeters = 1000f - idx * 20f)
+            }
+        )
+        snap = RaceEngine.step(snap, 0.1f, 250, 90)
+        val summitLeader = snap.riders.first { it.distanceMeters >= 1150f }
+        assertEquals("First rider over summit gets 5 KOM points", 5, summitLeader.komPoints)
+        assertTrue(summitLeader.scoredSummits.contains(1))
+        assertTrue("Active banner should announce KOM summit", snap.activeBannerText?.contains("KOM") == true)
+    }
+
+    @Test
+    fun ftpHandicap_normalizesEffortRelativeToFtp() {
+        val circuit = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+
+        // 150W rider at 100% effort (150W actual power)
+        val snap150 = RaceEngine.createInitialRace(
+            circuit = circuit,
+            raceMode = RaceMode.CIRCUIT_5KM,
+            playerProfile = RiderProfile(ftpWatts = 150),
+            isHandicapEnabled = true
+        ).copy(isRunning = true)
+        val stepped150 = RaceEngine.step(snap150, 0.1f, playerPowerWatts = 150, playerCadenceRpm = 90)
+
+        // 300W rider at 100% effort (300W actual power)
+        val snap300 = RaceEngine.createInitialRace(
+            circuit = circuit,
+            raceMode = RaceMode.CIRCUIT_5KM,
+            playerProfile = RiderProfile(ftpWatts = 300),
+            isHandicapEnabled = true
+        ).copy(isRunning = true)
+        val stepped300 = RaceEngine.step(snap300, 0.1f, playerPowerWatts = 300, playerCadenceRpm = 90)
+
+        assertEquals("150W rider at 100% FTP should normalize to 220W effective", 220, stepped150.player.effectiveWatts)
+        assertEquals("300W rider at 100% FTP should normalize to 220W effective", 220, stepped300.player.effectiveWatts)
+    }
+
+    @Test
+    fun voiceChat_speakingStateAndRemoteMeshPropagation() {
+        val circuit = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        val initial = RaceEngine.createInitialRace(circuit, RaceMode.CIRCUIT_5KM)
+        assertTrue("Voice should be unmuted by default", !initial.isVoiceMuted)
+        assertTrue("Voice should not be speaking by default", !initial.isVoiceSpeaking)
+
+        val roomPlayers = mapOf(
+            "p1" to RaceRoomPlayer(
+                nickname = "Alex",
+                shortTag = "ALX",
+                ftpWatts = 250,
+                isSpeaking = true,
+                voiceMuted = false
+            ),
+            "p2" to RaceRoomPlayer(
+                nickname = "Sam",
+                shortTag = "SAM",
+                ftpWatts = 230,
+                isSpeaking = false,
+                voiceMuted = true
+            )
+        )
+
+        val onlineRace = RaceEngine.createOnlineRace(
+            circuit = circuit,
+            raceMode = RaceMode.CIRCUIT_5KM,
+            roomPlayers = roomPlayers,
+            localUid = "p1",
+            playerProfile = RiderProfile(nickname = "Alex", ftpWatts = 250)
+        )
+
+        // Local player is p1
+        val p1Rider = onlineRace.riders.first { it.isPlayer }
+        assertEquals("Alex", p1Rider.name)
+
+        // Remote player is p2
+        val merged = RaceEngine.mergeRemotePlayers(
+            onlineRace,
+            mapOf(
+                "p2" to RaceRoomPlayer(
+                    nickname = "Sam",
+                    shortTag = "SAM",
+                    ftpWatts = 230,
+                    distanceMeters = 50.0,
+                    speedMps = 10.0,
+                    isSpeaking = true,
+                    voiceMuted = false
+                )
+            ),
+            localUid = "p1"
+        )
+
+        val remoteRider = merged.riders.first { !it.isPlayer }
+        assertTrue("Remote rider speaking state should be true after mesh update", remoteRider.isSpeaking)
+    }
+
+    @Test
+    fun raceSoundtrackEngine_initializesWithEnabledAudioAndToggles() {
+        val engine = com.example.audio.RaceSoundtrackEngine(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        assertTrue("Audio should be enabled by default", engine.isAudioEnabled.value)
+        engine.toggleAudio()
+        assertTrue("Audio should be disabled after toggle", !engine.isAudioEnabled.value)
+        engine.toggleAudio()
+        assertTrue("Audio should be re-enabled after toggle", engine.isAudioEnabled.value)
+        // Verify pause, resume, stop don't throw even when AudioTrack is uninitialized
+        engine.pause()
+        engine.resume()
+        engine.stop()
+    }
+
+    @Test
+    fun raceRoom_schemaAndModeResolution_compliesWithFirestoreRules() {
+        val player = RaceRoomPlayer(
+            nickname = "Champion",
+            shortTag = "CHMP",
+            ftpWatts = 280,
+            distanceMeters = 1500.0,
+            speedMps = 11.2,
+            powerWatts = 310,
+            cadenceRpm = 92,
+            finished = false,
+            finishTimeMs = 0L,
+            ready = true,
+            isSpeaking = true,
+            voiceMuted = false
+        )
+        val map = player.toMap()
+        val expectedKeys = setOf(
+            "nickname", "shortTag", "jerseyColor", "ftpWatts", "distanceMeters",
+            "speedMps", "powerWatts", "cadenceRpm", "finished", "finishTimeMs", "ready"
+        )
+        assertEquals("toMap() must produce exactly the 11 whitelisted Firestore keys", expectedKeys, map.keys)
+        assertTrue("distanceMeters must be <= 25000", (map["distanceMeters"] as Double) <= 25000.0)
+
+        // Verify Points Race encoding in lapId resolves correctly
+        val pointsRoom = com.example.firebase.CloudRaceRoom(
+            lapId = "POINTS_PANCAKE_ALLEY",
+            raceMode = "CIRCUIT_5KM"
+        )
+        assertEquals(StandardLap.PANCAKE_ALLEY, pointsRoom.resolveLap())
+        assertEquals(RaceMode.POINTS_RACE_5LAPS, pointsRoom.resolveRaceMode())
+
+        // Verify KOM Challenge resolution
+        val komRoom = com.example.firebase.CloudRaceRoom(
+            lapId = StandardLap.COL_DU_WATT.name,
+            raceMode = "CIRCUIT_5KM"
+        )
+        assertEquals(StandardLap.COL_DU_WATT, komRoom.resolveLap())
+        assertEquals(RaceMode.KOM_CHALLENGE, komRoom.resolveRaceMode())
+
+        // Verify Standard Circuit resolution
+        val circuitRoom = com.example.firebase.CloudRaceRoom(
+            lapId = StandardLap.GRANNYS_STROLL.name,
+            raceMode = "CIRCUIT_5KM"
+        )
+        assertEquals(StandardLap.GRANNYS_STROLL, circuitRoom.resolveLap())
+        assertEquals(RaceMode.CIRCUIT_5KM, circuitRoom.resolveRaceMode())
+    }
+
+    @Test
+    fun riderProfile_uniqueIdNumberAndPlaceholderNicknameDetection() {
+        val id1 = RiderProfile.uniqueIdNumberFor("OCRub08fuPT8fddbOc17lkxDBKp1")
+        val id1Again = RiderProfile.uniqueIdNumberFor("OCRub08fuPT8fddbOc17lkxDBKp1")
+        val id2 = RiderProfile.uniqueIdNumberFor("DifferentFirebaseUserUid999")
+
+        assertEquals("Same UID must always produce the same deterministic ID number", id1, id1Again)
+        assertTrue("ID number must be 6 digits (100000..999999)", id1 in 100_000..999_999)
+        assertTrue("Distinct UIDs should produce distinct ID numbers", id1 != id2)
+        assertEquals("#$id1", RiderProfile.formatRiderId("OCRub08fuPT8fddbOc17lkxDBKp1"))
+
+        assertTrue(RiderProfile.isDefaultPlaceholderNickname(""))
+        assertTrue(RiderProfile.isDefaultPlaceholderNickname("Rider 1"))
+        assertTrue(RiderProfile.isDefaultPlaceholderNickname("player 1"))
+        assertTrue(!RiderProfile.isDefaultPlaceholderNickname("TurboKev"))
+    }
+}

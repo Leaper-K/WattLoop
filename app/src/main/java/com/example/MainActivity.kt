@@ -1,0 +1,437 @@
+package com.example
+
+import android.app.Application
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsBike
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.firebase.AuthManager
+import com.example.firebase.WattLoopCloudRepository
+import com.example.ui.AppScreen
+import com.example.ui.PaddockTab
+import com.example.ui.WattLoopViewModel
+import com.example.ui.components.BleScannerSheet
+import com.example.ui.components.NicknameOnboardingDialog
+import com.example.ui.components.RiderProfileSheet
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.GroupRaceScreen
+import com.example.ui.screens.LeaguesScreen
+import com.example.ui.screens.PaddockScreen
+import com.example.ui.screens.RaceScreen
+import com.example.ui.screens.RampTestScreen
+import com.example.ui.theme.WattLoopTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            WattLoopTheme {
+                WattLoopRoot()
+            }
+        }
+    }
+}
+
+@Composable
+fun WattLoopRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
+    } else {
+        val uid = user.uid
+        key(uid) {
+            val app = LocalContext.current.applicationContext as Application
+            val viewModel: WattLoopViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val cloudRepo = WattLoopCloudRepository(app)
+                        WattLoopViewModel(
+                            application = app,
+                            cloudRepo = cloudRepo,
+                            currentUserId = uid
+                        )
+                    }
+                }
+            )
+            WattLoopApp(
+                viewModel = viewModel,
+                userEmail = user.email,
+                onSignedOut = { currentUser = Firebase.auth.currentUser }
+            )
+        }
+    }
+}
+
+@Composable
+fun WattLoopApp(
+    viewModel: WattLoopViewModel,
+    userEmail: String?,
+    onSignedOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val bleState by viewModel.bleState.collectAsStateWithLifecycle()
+    val selectedLap by viewModel.selectedLap.collectAsStateWithLifecycle()
+    val selectedBiome by viewModel.selectedBiome.collectAsStateWithLifecycle()
+    val selectedRaceMode by viewModel.selectedRaceMode.collectAsStateWithLifecycle()
+    val isHandicapEnabled by viewModel.isHandicapEnabled.collectAsStateWithLifecycle()
+    val trackSeed by viewModel.trackSeed.collectAsStateWithLifecycle()
+    val previewCircuit by viewModel.previewCircuit.collectAsStateWithLifecycle()
+    val raceSnapshot by viewModel.raceSnapshot.collectAsStateWithLifecycle()
+    val rampTestState by viewModel.rampTestState.collectAsStateWithLifecycle()
+    val riderProfile by viewModel.riderProfile.collectAsStateWithLifecycle()
+    val manualInput by viewModel.manualInput.collectAsStateWithLifecycle()
+    val topRecords by viewModel.topRecords.collectAsStateWithLifecycle()
+    val leaderboardExpanded by viewModel.leaderboardExpanded.collectAsStateWithLifecycle()
+    val leaguesState by viewModel.myLeaguesState.collectAsStateWithLifecycle()
+    val cloudHistoryState by viewModel.cloudHistoryState.collectAsStateWithLifecycle()
+    val activeRoomState by viewModel.activeRoomState.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val cloudBusy by viewModel.cloudBusy.collectAsStateWithLifecycle()
+    val isAudioEnabled by viewModel.isAudioEnabled.collectAsStateWithLifecycle()
+    val needsNicknameSetup by viewModel.needsNicknameSetup.collectAsStateWithLifecycle()
+
+    var showBleSheet by remember { mutableStateOf(false) }
+    var showProfileSheet by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusMessage) {
+        val msg = statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearStatusMessage()
+    }
+
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshBleStatus()
+        if (viewModel.bleManager.hasBlePermissions() && viewModel.bleState.value.bluetoothEnabled) {
+            viewModel.startBleScan()
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            viewModel.startVoiceChat()
+        }
+    }
+
+    val blePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        viewModel.refreshBleStatus()
+        if (results.values.all { it }) {
+            if (viewModel.bleState.value.bluetoothEnabled) {
+                viewModel.startBleScan()
+            } else {
+                enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }
+        }
+    }
+
+    val triggerBleScan: () -> Unit = {
+        viewModel.refreshBleStatus()
+        when {
+            !viewModel.bleState.value.bluetoothAvailable -> Unit
+            !viewModel.bleManager.hasBlePermissions() -> {
+                blePermissionLauncher.launch(viewModel.bleManager.requiredPermissions())
+            }
+            !viewModel.bleState.value.bluetoothEnabled -> {
+                enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }
+            else -> viewModel.startBleScan()
+        }
+    }
+
+    val handleSignOut: () -> Unit = {
+        AuthManager.signOut(
+            credentialManager = credentialManager,
+            scope = scope,
+            onBeforeSignOut = { viewModel.prepareForSignOut() },
+            onSignOutComplete = onSignedOut
+        )
+    }
+
+    Crossfade(targetState = currentScreen, label = "screen_crossfade") { screen ->
+        when (screen) {
+            AppScreen.PADDOCK -> {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useRail = maxWidth >= 600.dp
+
+                    Scaffold(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            if (!useRail) {
+                                NavigationBar {
+                                    PaddockTab.entries.forEach { tab ->
+                                        NavigationBarItem(
+                                            selected = tab == selectedTab,
+                                            onClick = { viewModel.selectTab(tab) },
+                                            icon = { TabIcon(tab) },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useRail) {
+                                NavigationRail(modifier = Modifier.statusBarsPadding()) {
+                                    PaddockTab.entries.forEach { tab ->
+                                        NavigationRailItem(
+                                            selected = tab == selectedTab,
+                                            onClick = { viewModel.selectTab(tab) },
+                                            icon = { TabIcon(tab) },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                            ) {
+                                when (selectedTab) {
+                                    PaddockTab.RACE -> {
+                                        PaddockScreen(
+                                            bleState = bleState,
+                                            riderProfile = riderProfile,
+                                            riderUniqueIdLabel = viewModel.riderUniqueIdLabel,
+                                            selectedLap = selectedLap,
+                                            selectedBiome = selectedBiome,
+                                            selectedRaceMode = selectedRaceMode,
+                                            isHandicapEnabled = isHandicapEnabled,
+                                            trackSeed = trackSeed,
+                                            previewCircuit = previewCircuit,
+                                            topRecords = topRecords,
+                                            userEmail = userEmail,
+                                            onOpenBleSheet = {
+                                                viewModel.refreshBleStatus()
+                                                showBleSheet = true
+                                            },
+                                            onOpenProfileSheet = { showProfileSheet = true },
+                                            onSelectLap = viewModel::selectLap,
+                                            onSelectBiome = viewModel::selectBiome,
+                                            onSelectRaceMode = viewModel::selectRaceMode,
+                                            onToggleHandicap = viewModel::toggleHandicap,
+                                            onRandomizeSeed = viewModel::randomizeSeed,
+                                            onStartRace = viewModel::startRace,
+                                            onStartRampTest = viewModel::startRampTest,
+                                            onClearRecords = viewModel::clearRecords,
+                                            onSignOut = handleSignOut
+                                        )
+                                    }
+
+                                    PaddockTab.LEAGUES -> {
+                                        LeaguesScreen(
+                                            leaguesState = leaguesState,
+                                            currentUserId = viewModel.currentUserId,
+                                            isBusy = cloudBusy,
+                                            onCreateLeague = viewModel::createLeague,
+                                            onJoinLeague = viewModel::joinLeague,
+                                            onDeleteLeague = viewModel::deleteLeague,
+                                            onRequestJoinAvailableLeague = viewModel::requestJoinAvailableLeague,
+                                            onExportLeagueCsv = { league ->
+                                                viewModel.exportLeagueCsv(context, league)
+                                            }
+                                        )
+                                    }
+
+                                    PaddockTab.GROUP -> {
+                                        GroupRaceScreen(
+                                            activeRoomState = activeRoomState,
+                                            currentUserId = viewModel.currentUserId,
+                                            selectedLap = selectedLap,
+                                            selectedBiome = selectedBiome,
+                                            selectedRaceMode = selectedRaceMode,
+                                            isBusy = cloudBusy,
+                                            onCreateRoom = viewModel::createGroupRoom,
+                                            onJoinRoom = viewModel::joinGroupRoom,
+                                            onToggleReady = viewModel::toggleGroupReady,
+                                            onStartGroupRace = viewModel::startGroupRace,
+                                            onLeaveRoom = viewModel::leaveGroupRoom
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AppScreen.RACE -> {
+                RaceScreen(
+                    snapshot = raceSnapshot,
+                    bleState = bleState,
+                    manualInput = manualInput,
+                    playerFtpWatts = riderProfile.ftpWatts,
+                    leaderboardExpanded = leaderboardExpanded,
+                    isAudioEnabled = isAudioEnabled,
+                    onManualEffortChange = viewModel::setManualEffortWatts,
+                    onSprintBurst = viewModel::triggerPedalSprintBurst,
+                    onToggleLeaderboard = viewModel::toggleLeaderboardExpanded,
+                    onTogglePause = viewModel::togglePause,
+                    onToggleCameraMode = viewModel::toggleCameraMode,
+                    onToggleVoiceMute = {
+                        if (viewModel.voiceManager.hasRecordPermission()) {
+                            if (!viewModel.voiceManager.isVoiceActive.value) {
+                                viewModel.startVoiceChat()
+                            } else {
+                                viewModel.toggleVoiceMute()
+                            }
+                        } else {
+                            audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onToggleAudio = viewModel::toggleAudio,
+                    onOpenBleSheet = {
+                        viewModel.refreshBleStatus()
+                        showBleSheet = true
+                    },
+                    onSharePoster = { viewModel.shareRacePoster(context) },
+                    onRestartRace = viewModel::startRace,
+                    onExitToPaddock = viewModel::exitToPaddock
+                )
+            }
+
+            AppScreen.RAMP_TEST -> {
+                RampTestScreen(
+                    state = rampTestState,
+                    bleState = bleState,
+                    manualInput = manualInput,
+                    onManualEffortChange = viewModel::setManualEffortWatts,
+                    onFinishNow = viewModel::finishRampTestNow,
+                    onSaveFtpAndExit = viewModel::saveRampTestFtpAndExit,
+                    onDiscardAndExit = viewModel::exitRampTest
+                )
+            }
+        }
+    }
+
+    if (showBleSheet) {
+        BleScannerSheet(
+            bleState = bleState,
+            onDismiss = {
+                viewModel.stopBleScan()
+                showBleSheet = false
+            },
+            onRequestScan = triggerBleScan,
+            onStopScan = viewModel::stopBleScan,
+            onSelectTrainer = { dev ->
+                viewModel.connectTrainer(dev)
+            },
+            onSelectHrm = { dev ->
+                viewModel.connectHrm(dev)
+            },
+            onDisconnectTrainer = viewModel::disconnectTrainer,
+            onDisconnectHrm = viewModel::disconnectHrm
+        )
+    }
+
+    if (showProfileSheet) {
+        RiderProfileSheet(
+            initialProfile = riderProfile,
+            riderUniqueIdLabel = viewModel.riderUniqueIdLabel,
+            onSave = viewModel::saveRiderProfile,
+            onDismiss = { showProfileSheet = false }
+        )
+    }
+
+    if (needsNicknameSetup) {
+        NicknameOnboardingDialog(
+            initialProfile = riderProfile,
+            riderUniqueIdLabel = viewModel.riderUniqueIdLabel,
+            onConfirm = viewModel::completeNicknameOnboarding
+        )
+    }
+}
+
+@Composable
+private fun TabIcon(tab: PaddockTab) {
+    val icon = when (tab) {
+        PaddockTab.RACE -> Icons.Rounded.DirectionsBike
+        PaddockTab.LEAGUES -> Icons.Rounded.EmojiEvents
+        PaddockTab.GROUP -> Icons.Rounded.Groups
+    }
+    Icon(imageVector = icon, contentDescription = tab.label)
+}

@@ -1,0 +1,52 @@
+package com.example.ble
+
+import android.bluetooth.BluetoothDevice
+
+enum class BleConnectionState {
+    DISCONNECTED,
+    SCANNING,
+    CONNECTING,
+    CONNECTED
+}
+
+data class ScannedTrainerDevice(
+    val name: String,
+    val address: String,
+    val rssi: Int,
+    val supportsFtms: Boolean,
+    val supportsCsc: Boolean,
+    val supportsCps: Boolean,
+    val supportsHrm: Boolean = false,
+    val device: BluetoothDevice? = null
+)
+
+data class TrainerTelemetry(
+    val powerWatts: Int = 0,
+    val cadenceRpm: Int = 0,
+    val trainerSpeedKmh: Float = 0f,
+    val resistanceLevel: Int = 0,
+    val heartRateBpm: Int = 0,
+    val lastPacketMillis: Long = 0L,
+    val lastHrmPacketMillis: Long = 0L,
+    val lastSentGradePercent: Float = 0f,
+    val lastSentTargetWatts: Int = 0,
+    val lastSentHexCommand: String = "--",
+    val controlGranted: Boolean = false
+)
+
+data class BleUiState(
+    val bluetoothAvailable: Boolean = true,
+    val bluetoothEnabled: Boolean = false,
+    val hasPermissions: Boolean = false,
+    val isScanning: Boolean = false,
+    val connectionState: BleConnectionState = BleConnectionState.DISCONNECTED,
+    val connectedDeviceName: String? = null,
+    val connectedDeviceAddress: String? = null,
+    val hrmConnectionState: BleConnectionState = BleConnectionState.DISCONNECTED,
+    val connectedHrmName: String? = null,
+    val connectedHrmAddress: String? = null,
+    val supportsResistanceControl: Boolean = false,
+    val discoveredDevices: List<ScannedTrainerDevice> = emptyList(),
+    val telemetry: TrainerTelemetry = TrainerTelemetry(),
+    val statusMessage: String = "No smart trainer connected"
+)
