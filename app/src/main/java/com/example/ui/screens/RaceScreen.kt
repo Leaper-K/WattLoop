@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,13 +38,14 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.TrendingFlat
 import androidx.compose.material.icons.rounded.TrendingUp
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
@@ -74,6 +76,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.example.ble.BleConnectionState
 import com.example.ble.BleUiState
 import com.example.game.RaceCommentary
@@ -108,7 +111,7 @@ fun RaceScreen(
     onSprintBurst: () -> Unit,
     onToggleLeaderboard: () -> Unit,
     onTogglePause: () -> Unit,
-    onToggleCameraMode: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {},
     onToggleVoiceMute: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
     onToggleSteering: () -> Unit = {},
@@ -126,6 +129,7 @@ fun RaceScreen(
     val player = snapshot.player
     val isBleConnected = bleState.connectionState == BleConnectionState.CONNECTED
     val isAnySensorConnected = isBleConnected || bleState.hrmConnectionState == BleConnectionState.CONNECTED
+    var showRaceSettings by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Full-bleed Micro Machines Cartoon Circuit Canvas (3D Chase or Top-Down)
@@ -300,19 +304,19 @@ fun RaceScreen(
                             .background(Color(0x22FFFFFF))
                     )
 
-                    // Toggle switches below: Camera, Mic, Music/Sound, Bluetooth, Pause
+                    // Compact toggle bar: Screenshot, Voice Mic, Race Settings (Steering/BLE/Audio), Pause
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         HudControlButton(
-                            onClick = onToggleCameraMode,
-                            icon = Icons.Rounded.Videocam,
-                            contentDescription = "Toggle Chase or Top-Down Camera",
-                            active = snapshot.isChaseCam,
+                            onClick = onTakeScreenshot,
+                            icon = Icons.Rounded.PhotoCamera,
+                            contentDescription = "Take screenshot",
+                            active = false,
                             activeColor = VoltLime,
-                            testTag = "camera_mode_toggle"
+                            testTag = "race_screenshot_button"
                         )
 
                         HudControlButton(
@@ -326,30 +330,12 @@ fun RaceScreen(
                         )
 
                         HudControlButton(
-                            onClick = onToggleAudio,
-                            icon = if (isAudioEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                            contentDescription = if (isAudioEnabled) "Mute Kraftwerk music and crowd" else "Play Kraftwerk music and crowd",
-                            active = isAudioEnabled,
-                            activeColor = SunGold,
-                            testTag = "audio_sound_toggle"
-                        )
-
-                        HudControlButton(
-                            onClick = onToggleSteering,
-                            icon = Icons.Rounded.Explore,
-                            contentDescription = if (snapshot.isSteeringEnabled) "Disable handlebar steering" else "Enable handlebar steering",
-                            active = snapshot.isSteeringEnabled,
+                            onClick = { showRaceSettings = true },
+                            icon = Icons.Rounded.Settings,
+                            contentDescription = "Race settings (steering, Bluetooth, audio)",
+                            active = showRaceSettings || snapshot.isSteeringEnabled || isAnySensorConnected,
                             activeColor = SkyCyan,
-                            testTag = "steering_mode_toggle"
-                        )
-
-                        HudControlButton(
-                            onClick = onOpenBleSheet,
-                            icon = if (isAnySensorConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
-                            contentDescription = "Trainer and HRM Bluetooth status",
-                            active = isAnySensorConnected,
-                            activeColor = MintSprint,
-                            testTag = "race_ble_button"
+                            testTag = "race_settings_button"
                         )
 
                         HudControlButton(
@@ -360,82 +346,6 @@ fun RaceScreen(
                             activeColor = CoralClimb,
                             testTag = "race_pause_button"
                         )
-                    }
-
-                    // Live Handlebar Steering Bar + One-Tap Center Button when steering is active
-                    if (snapshot.isSteeringEnabled) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "STEER",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SkyCyan
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0x33FFFFFF)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                // Center tick
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.dp)
-                                        .height(8.dp)
-                                        .background(Color(0x66FFFFFF))
-                                )
-                                // Live handlebar steering dot
-                                val norm = snapshot.playerSteerNormalized.coerceIn(-1f, 1f)
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    val leftWeight = ((norm + 1f) * 0.5f).coerceIn(0.02f, 0.98f)
-                                    val rightWeight = (1f - leftWeight).coerceAtLeast(0.02f)
-                                    Spacer(Modifier.weight(leftWeight))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (snapshot.playerBoostRemainingSec > 0f) VoltLime else SkyCyan)
-                                    )
-                                    Spacer(Modifier.weight(rightWeight))
-                                }
-                            }
-                            Surface(
-                                onClick = onRecenterSteering,
-                                color = Color(0xFF334155),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
-                                modifier = Modifier.testTag("steering_recenter_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CenterFocusStrong,
-                                        contentDescription = "Center handlebar steering",
-                                        tint = SkyCyan,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "CENTER",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -515,6 +425,331 @@ fun RaceScreen(
                 onRestart = onRestartRace,
                 onExit = onExitToPaddock
             )
+        }
+
+        // 7. In-Race Settings Modal (Handlebar Steering + Center, Bluetooth, Music & Crowd Audio)
+        if (showRaceSettings) {
+            RaceSettingsDialog(
+                snapshot = snapshot,
+                isAnySensorConnected = isAnySensorConnected,
+                isBleConnected = isBleConnected,
+                isHrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED,
+                isAudioEnabled = isAudioEnabled,
+                onToggleSteering = onToggleSteering,
+                onRecenterSteering = onRecenterSteering,
+                onOpenBleSheet = {
+                    showRaceSettings = false
+                    onOpenBleSheet()
+                },
+                onToggleAudio = onToggleAudio,
+                onDismiss = { showRaceSettings = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RaceSettingsDialog(
+    snapshot: RaceSnapshot,
+    isAnySensorConnected: Boolean,
+    isBleConnected: Boolean,
+    isHrmConnected: Boolean,
+    isAudioEnabled: Boolean,
+    onToggleSteering: () -> Unit,
+    onRecenterSteering: () -> Unit,
+    onOpenBleSheet: () -> Unit,
+    onToggleAudio: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = InkNavy,
+            border = BorderStroke(1.5.dp, Color(0xFF475569)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("race_settings_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = null,
+                        tint = SkyCyan,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Race Settings",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // 1. Handlebar Steering Section
+                Surface(
+                    color = Color(0xFF1C2434),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, if (snapshot.isSteeringEnabled) SkyCyan else Color(0x33FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Explore,
+                                    contentDescription = null,
+                                    tint = SkyCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Handlebar Steering",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (snapshot.isSteeringEnabled) "Active • Turn bars to carve lanes" else "Off • Automatic lane steering",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF94A3B8)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onToggleSteering,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (snapshot.isSteeringEnabled) SkyCyan else Color(0xFF475569),
+                                    contentColor = if (snapshot.isSteeringEnabled) InkNavy else Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("settings_steering_toggle")
+                            ) {
+                                Text(
+                                    text = if (snapshot.isSteeringEnabled) "ON" else "OFF",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        if (snapshot.isSteeringEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0x33FFFFFF)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.dp)
+                                            .height(10.dp)
+                                            .background(Color(0x66FFFFFF))
+                                    )
+                                    val norm = snapshot.playerSteerNormalized.coerceIn(-1f, 1f)
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        val leftWeight = ((norm + 1f) * 0.5f).coerceIn(0.02f, 0.98f)
+                                        val rightWeight = (1f - leftWeight).coerceAtLeast(0.02f)
+                                        Spacer(Modifier.weight(leftWeight))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(SkyCyan)
+                                        )
+                                        Spacer(Modifier.weight(rightWeight))
+                                    }
+                                }
+                                Button(
+                                    onClick = onRecenterSteering,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF475569),
+                                        contentColor = Color.White
+                                    ),
+                                    border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .testTag("steering_recenter_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CenterFocusStrong,
+                                        contentDescription = null,
+                                        tint = SkyCyan,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Center", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Bluetooth Trainer & HRM Section
+                Surface(
+                    color = Color(0xFF1C2434),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, if (isAnySensorConnected) MintSprint else Color(0x33FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (isAnySensorConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
+                                contentDescription = null,
+                                tint = if (isAnySensorConnected) MintSprint else Color(0xFF94A3B8),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Bluetooth Sensors",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val bleSummary = when {
+                                    isBleConnected && isHrmConnected -> "Trainer + HRM Connected"
+                                    isBleConnected -> "Smart Trainer Connected"
+                                    isHrmConnected -> "HRM Connected"
+                                    else -> "Not connected (Manual mode)"
+                                }
+                                Text(
+                                    text = bleSummary,
+                                    fontSize = 11.sp,
+                                    color = if (isAnySensorConnected) MintSprint else Color(0xFF94A3B8)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenBleSheet,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF475569),
+                                contentColor = Color.White
+                            ),
+                            border = BorderStroke(1.dp, Color(0xFF64748B)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("race_ble_button")
+                        ) {
+                            Text("Manage", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // 3. Music & Crowd Audio Section
+                Surface(
+                    color = Color(0xFF1C2434),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, if (isAudioEnabled) SunGold else Color(0x33FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isAudioEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                contentDescription = null,
+                                tint = if (isAudioEnabled) SunGold else Color(0xFF94A3B8),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Music & Crowd FX",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isAudioEnabled) "Synth soundtrack & Alpine cowbells ON" else "Muted",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF94A3B8)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onToggleAudio,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isAudioEnabled) SunGold else Color(0xFF475569),
+                                contentColor = if (isAudioEnabled) InkNavy else Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("audio_sound_toggle")
+                        ) {
+                            Text(
+                                text = if (isAudioEnabled) "ON" else "OFF",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF475569),
+                        contentColor = Color.White
+                    ),
+                    border = BorderStroke(1.dp, Color(0xFF64748B)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

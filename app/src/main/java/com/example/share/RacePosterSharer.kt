@@ -1,6 +1,9 @@
 package com.example.share
 
+import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -8,9 +11,15 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.view.PixelCopy
 import androidx.core.content.FileProvider
 import com.example.game.RaceCommentary
 import com.example.game.RaceEngine
@@ -229,5 +238,103 @@ object RacePosterSharer {
         canvas.restore()
 
         return bmp
+    }
+
+    /**
+     * Captures a live screenshot of the current race screen and saves it directly
+     * to the device gallery (Pictures/WattLoop) without interrupting the ride.
+     */
+    fun captureAndSaveRaceScreenshot(
+        context: Context,
+        onComplete: (success: Boolean, message: String) -> Unit
+    ) {
+        val activity = findActivity(context)
+        if (activity == null) {
+            onComplete(false, "Could not access screen for screenshot.")
+            return
+        }
+        val window = activity.window
+        val decorView = window.decorView
+        val w = decorView.width
+        val h = decorView.height
+        if (w <= 0 || h <= 0) {
+            onComplete(false, "Screen not ready for screenshot.")
+            return
+        }
+
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                PixelCopy.request(
+                    window,
+                    bitmap,
+                    { copyResult ->
+                        if (copyResult == PixelCopy.SUCCESS) {
+                            saveBitmapToGallery(context, bitmap, onComplete)
+                        } else {
+                            onComplete(false, "Screenshot capture failed (code $copyResult).")
+                        }
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+            } catch (e: Exception) {
+                onComplete(false, "Screenshot failed: ${e.localizedMessage ?: "unknown error"}")
+            }
+        } else {
+            try {
+                val canvas = Canvas(bitmap)
+                decorView.draw(canvas)
+                saveBitmapToGallery(context, bitmap, onComplete)
+            } catch (e: Exception) {
+                onComplete(false, "Screenshot failed: ${e.localizedMessage ?: "unknown error"}")
+            }
+        }
+    }
+
+    private fun saveBitmapToGallery(
+        context: Context,
+        bitmap: Bitmap,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val filename = "WattLoop_${System.currentTimeMillis()}.png"
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/WattLoop")
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: run {
+                        onComplete(false, "Could not create gallery entry.")
+                        return
+                    }
+                resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                onComplete(true, "📸 Screenshot saved to Pictures/WattLoop!")
+            } else {
+                val outDir = File(context.cacheDir, "shares").apply { mkdirs() }
+                val outFile = File(outDir, filename)
+                FileOutputStream(outFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                onComplete(true, "📸 Screenshot saved!")
+            }
+        } catch (e: Exception) {
+            onComplete(false, "Could not save screenshot: ${e.localizedMessage ?: "error"}")
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun findActivity(context: Context): Activity? {
+        var ctx: Context? = context
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
     }
 }

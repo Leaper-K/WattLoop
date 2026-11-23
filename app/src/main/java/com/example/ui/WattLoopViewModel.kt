@@ -452,6 +452,18 @@ class WattLoopViewModel(
         _statusMessage.value = "Handlebar steering centered!"
     }
 
+    fun takeRaceScreenshot(context: Context) {
+        RacePosterSharer.captureAndSaveRaceScreenshot(context) { _, message ->
+            _statusMessage.value = message
+            _raceSnapshot.update { snap ->
+                snap.copy(
+                    activeBannerText = message,
+                    bannerExpiresMs = snap.elapsedMs + 2800L
+                )
+            }
+        }
+    }
+
     fun updateFtpFromTimeTrial(newFtpWatts: Int) {
         val clamped = newFtpWatts.coerceIn(80, 550)
         viewModelScope.launch {

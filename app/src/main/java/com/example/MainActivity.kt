@@ -355,7 +355,7 @@ fun WattLoopApp(
                     onSprintBurst = viewModel::triggerPedalSprintBurst,
                     onToggleLeaderboard = viewModel::toggleLeaderboardExpanded,
                     onTogglePause = viewModel::togglePause,
-                    onToggleCameraMode = viewModel::toggleCameraMode,
+                    onTakeScreenshot = { viewModel.takeRaceScreenshot(context) },
                     onToggleVoiceMute = {
                         if (viewModel.voiceManager.hasRecordPermission()) {
                             if (!viewModel.voiceManager.isVoiceActive.value) {
