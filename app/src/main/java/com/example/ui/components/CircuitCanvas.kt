@@ -217,6 +217,45 @@ fun CircuitRaceCanvas(
                 drawKomSummitArch(summit, circuit)
             }
 
+            // 8c. Mario Kart-Style Lane Boost Pads (for handlebar steering)
+            for (pad in circuit.boostPads) {
+                val s = circuit.sampleAtDistance(pad.distanceMeters)
+                if (abs(s.xMeters - camWorldX) > viewRadiusMeters ||
+                    abs(s.yMeters - camWorldY) > viewRadiusMeters
+                ) continue
+                val nx = -sin(s.tangentRad)
+                val ny = cos(s.tangentRad)
+                val cx = s.xMeters + nx * pad.lateralOffsetMeters
+                val cy = s.yMeters + ny * pad.lateralOffsetMeters
+                val angleDeg = Math.toDegrees(s.tangentRad.toDouble()).toFloat()
+                withTransform({
+                    translate(left = cx, top = cy)
+                    rotate(degrees = angleDeg, pivot = Offset.Zero)
+                }) {
+                    // Glowing cyan-lime base strip
+                    drawRoundRect(
+                        color = Color(0xCC06B6D4),
+                        topLeft = Offset(-pad.lengthMeters * 0.45f, -pad.widthMeters * 0.48f),
+                        size = Size(pad.lengthMeters * 0.9f, pad.widthMeters * 0.96f),
+                        cornerRadius = CornerRadius(0.6f, 0.6f)
+                    )
+                    // Three forward boost chevrons (>>>)
+                    for (ci in -1..1) {
+                        val ox = ci * (pad.lengthMeters * 0.25f)
+                        val chevron = Path().apply {
+                            moveTo(ox - 1.2f, -pad.widthMeters * 0.34f)
+                            lineTo(ox + 1.1f, 0f)
+                            lineTo(ox - 1.2f, pad.widthMeters * 0.34f)
+                        }
+                        drawPath(
+                            path = chevron,
+                            color = Color(0xFFC8F526),
+                            style = Stroke(width = 0.55f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+            }
+
             // 9. Trackside 3D-feel cartoon props (trees, cottages, tents, boulders, windmills)
             for (prop in circuit.props) {
                 if (prop.type == TerrainPropType.POND) continue

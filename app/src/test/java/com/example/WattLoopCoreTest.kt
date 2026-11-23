@@ -451,4 +451,43 @@ class WattLoopCoreTest {
         assertTrue(RiderProfile.isDefaultPlaceholderNickname("player 1"))
         assertTrue(!RiderProfile.isDefaultPlaceholderNickname("TurboKev"))
     }
+
+    @Test
+    fun steeringSensorMath_and_timeTrialFtpAndRoastCommentary() {
+        // Deadzone & symmetry checks
+        assertEquals(0f, com.example.sensor.SteeringSensorManager.computeNormalizedSteer(0f), 0.001f)
+        assertEquals(0f, com.example.sensor.SteeringSensorManager.computeNormalizedSteer(2.0f), 0.001f)
+        assertEquals(1f, com.example.sensor.SteeringSensorManager.computeNormalizedSteer(20.0f), 0.001f)
+        assertEquals(-1f, com.example.sensor.SteeringSensorManager.computeNormalizedSteer(-20.0f), 0.001f)
+        assertEquals(-10f, com.example.sensor.SteeringSensorManager.wrapAngleDeg(350f), 0.001f)
+
+        // 20 km TT FTP estimation
+        assertEquals(0, RaceCommentary.estimateFtpFrom20KmTimeTrial(40, 30 * 60_000L))
+        assertEquals(238, RaceCommentary.estimateFtpFrom20KmTimeTrial(250, 22 * 60_000L))
+        assertEquals(243, RaceCommentary.estimateFtpFrom20KmTimeTrial(250, 32 * 60_000L))
+        assertEquals(250, RaceCommentary.estimateFtpFrom20KmTimeTrial(250, 42 * 60_000L))
+
+        // 20 km TT live roast & manual steering lane movement
+        val circuit = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        assertTrue("Circuit should include lane boost pads", circuit.boostPads.size >= 4)
+        var snap = RaceEngine.createInitialRace(
+            circuit = circuit,
+            raceMode = RaceMode.TIME_TRIAL_20KM,
+            isSteeringEnabled = true
+        ).copy(isRunning = true)
+
+        repeat(20) {
+            snap = RaceEngine.step(
+                snapshot = snap,
+                dtSeconds = 0.05f,
+                playerPowerWatts = 240,
+                playerCadenceRpm = 90,
+                playerSteerNormalized = 1.0f
+            )
+        }
+        assertTrue("Player should steer right toward +4.0m lane", snap.player.lateralOffsetMeters > 2.0f)
+
+        val roast = RaceCommentary.generateTimeTrialLiveRoast(snap, playerFtpWatts = 220, roastIndex = 0)
+        assertTrue("Roast commentary should not be blank", roast.isNotBlank())
+    }
 }

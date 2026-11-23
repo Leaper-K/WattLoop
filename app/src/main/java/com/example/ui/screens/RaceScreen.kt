@@ -28,9 +28,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -57,7 +59,12 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +78,7 @@ import com.example.ble.BleConnectionState
 import com.example.ble.BleUiState
 import com.example.game.RaceCommentary
 import com.example.game.RaceEngine
+import com.example.game.RaceMode
 import com.example.game.RaceSnapshot
 import com.example.game.RaceStanding
 import com.example.ui.ManualPedalInput
@@ -82,6 +90,7 @@ import com.example.ui.theme.CoralClimb
 import com.example.ui.theme.InkNavy
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MintSprint
+import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.SunGold
 import com.example.ui.theme.VoltLime
 import kotlin.math.abs
@@ -102,6 +111,9 @@ fun RaceScreen(
     onToggleCameraMode: () -> Unit = {},
     onToggleVoiceMute: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
+    onToggleSteering: () -> Unit = {},
+    onRecenterSteering: () -> Unit = {},
+    onUpdateFtpFromTt: (Int) -> Unit = {},
     onOpenBleSheet: () -> Unit,
     onSharePoster: () -> Unit,
     onRestartRace: () -> Unit,
@@ -323,6 +335,15 @@ fun RaceScreen(
                         )
 
                         HudControlButton(
+                            onClick = onToggleSteering,
+                            icon = Icons.Rounded.Explore,
+                            contentDescription = if (snapshot.isSteeringEnabled) "Disable handlebar steering" else "Enable handlebar steering",
+                            active = snapshot.isSteeringEnabled,
+                            activeColor = SkyCyan,
+                            testTag = "steering_mode_toggle"
+                        )
+
+                        HudControlButton(
                             onClick = onOpenBleSheet,
                             icon = if (isAnySensorConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
                             contentDescription = "Trainer and HRM Bluetooth status",
@@ -339,6 +360,82 @@ fun RaceScreen(
                             activeColor = CoralClimb,
                             testTag = "race_pause_button"
                         )
+                    }
+
+                    // Live Handlebar Steering Bar + One-Tap Center Button when steering is active
+                    if (snapshot.isSteeringEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "STEER",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SkyCyan
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0x33FFFFFF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // Center tick
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(8.dp)
+                                        .background(Color(0x66FFFFFF))
+                                )
+                                // Live handlebar steering dot
+                                val norm = snapshot.playerSteerNormalized.coerceIn(-1f, 1f)
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    val leftWeight = ((norm + 1f) * 0.5f).coerceIn(0.02f, 0.98f)
+                                    val rightWeight = (1f - leftWeight).coerceAtLeast(0.02f)
+                                    Spacer(Modifier.weight(leftWeight))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (snapshot.playerBoostRemainingSec > 0f) VoltLime else SkyCyan)
+                                    )
+                                    Spacer(Modifier.weight(rightWeight))
+                                }
+                            }
+                            Surface(
+                                onClick = onRecenterSteering,
+                                color = Color(0xFF334155),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
+                                modifier = Modifier.testTag("steering_recenter_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CenterFocusStrong,
+                                        contentDescription = "Center handlebar steering",
+                                        tint = SkyCyan,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "CENTER",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -413,6 +510,7 @@ fun RaceScreen(
             FinishPodiumOverlay(
                 snapshot = snapshot,
                 playerFtpWatts = playerFtpWatts,
+                onUpdateFtpFromTt = onUpdateFtpFromTt,
                 onSharePoster = onSharePoster,
                 onRestart = onRestartRace,
                 onExit = onExitToPaddock
@@ -899,10 +997,19 @@ private fun PauseOverlay(
 private fun FinishPodiumOverlay(
     snapshot: RaceSnapshot,
     playerFtpWatts: Int,
+    onUpdateFtpFromTt: (Int) -> Unit,
     onSharePoster: () -> Unit,
     onRestart: () -> Unit,
     onExit: () -> Unit
 ) {
+    val estimatedTtFtp = remember(snapshot.raceMode, snapshot.avgPlayerWatts, snapshot.elapsedMs) {
+        if (snapshot.raceMode == RaceMode.TIME_TRIAL_20KM) {
+            RaceCommentary.estimateFtpFrom20KmTimeTrial(snapshot.avgPlayerWatts, snapshot.elapsedMs)
+        } else {
+            0
+        }
+    }
+    var ftpUpdated by remember { mutableStateOf(false) }
     val comment = remember(
         snapshot.isFinished,
         snapshot.playerRank,
@@ -1011,6 +1118,71 @@ private fun FinishPodiumOverlay(
                     ) {
                         PodiumStat("AVG HR", "${snapshot.avgPlayerHeartRateBpm} BPM")
                         PodiumStat("MAX HR", "${snapshot.maxPlayerHeartRateBpm} BPM")
+                    }
+                }
+
+                // 20 km Time Trial FTP Recalculation & Update Option
+                if (snapshot.raceMode == RaceMode.TIME_TRIAL_20KM && estimatedTtFtp > 0) {
+                    val delta = estimatedTtFtp - playerFtpWatts
+                    val deltaText = when {
+                        delta > 0 -> "+${delta} W"
+                        delta < 0 -> "${delta} W"
+                        else -> "No change"
+                    }
+                    Surface(
+                        color = Color(0xFF1A2538),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, VoltLime.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "20 KM TT FTP ESTIMATE",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = VoltLime
+                                )
+                                Text(
+                                    text = "${playerFtpWatts}W → ${estimatedTtFtp}W ($deltaText)",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = if (delta >= 0) MintSprint else CoralClimb
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    ftpUpdated = true
+                                    onUpdateFtpFromTt(estimatedTtFtp)
+                                },
+                                enabled = !ftpUpdated,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (ftpUpdated) Color(0xFF334155) else VoltLime,
+                                    contentColor = if (ftpUpdated) Color(0xFF94A3B8) else InkNavy,
+                                    disabledContainerColor = Color(0xFF334155),
+                                    disabledContentColor = MintSprint
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("update_tt_ftp_button")
+                            ) {
+                                Text(
+                                    text = if (ftpUpdated) "Rider FTP Updated to ${estimatedTtFtp}W ✓" else "Update My FTP to ${estimatedTtFtp}W",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
 

@@ -141,6 +141,7 @@ fun WattLoopApp(
     val selectedBiome by viewModel.selectedBiome.collectAsStateWithLifecycle()
     val selectedRaceMode by viewModel.selectedRaceMode.collectAsStateWithLifecycle()
     val isHandicapEnabled by viewModel.isHandicapEnabled.collectAsStateWithLifecycle()
+    val isSteeringEnabled by viewModel.isSteeringEnabled.collectAsStateWithLifecycle()
     val trackSeed by viewModel.trackSeed.collectAsStateWithLifecycle()
     val previewCircuit by viewModel.previewCircuit.collectAsStateWithLifecycle()
     val raceSnapshot by viewModel.raceSnapshot.collectAsStateWithLifecycle()
@@ -281,6 +282,8 @@ fun WattLoopApp(
                                             selectedBiome = selectedBiome,
                                             selectedRaceMode = selectedRaceMode,
                                             isHandicapEnabled = isHandicapEnabled,
+                                            isSteeringEnabled = isSteeringEnabled,
+                                            isSteeringSensorAvailable = viewModel.isSteeringSensorAvailable,
                                             trackSeed = trackSeed,
                                             previewCircuit = previewCircuit,
                                             topRecords = topRecords,
@@ -294,6 +297,7 @@ fun WattLoopApp(
                                             onSelectBiome = viewModel::selectBiome,
                                             onSelectRaceMode = viewModel::selectRaceMode,
                                             onToggleHandicap = viewModel::toggleHandicap,
+                                            onToggleSteering = viewModel::toggleSteering,
                                             onRandomizeSeed = viewModel::randomizeSeed,
                                             onStartRace = viewModel::startRace,
                                             onStartRampTest = viewModel::startRampTest,
@@ -364,6 +368,9 @@ fun WattLoopApp(
                         }
                     },
                     onToggleAudio = viewModel::toggleAudio,
+                    onToggleSteering = viewModel::toggleSteering,
+                    onRecenterSteering = viewModel::recenterSteering,
+                    onUpdateFtpFromTt = viewModel::updateFtpFromTimeTrial,
                     onOpenBleSheet = {
                         viewModel.refreshBleStatus()
                         showBleSheet = true

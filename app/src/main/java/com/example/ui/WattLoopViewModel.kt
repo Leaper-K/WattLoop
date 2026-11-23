@@ -29,6 +29,7 @@ import com.example.game.RaceSnapshot
 import com.example.game.RampTestEngine
 import com.example.game.RampTestState
 import com.example.game.StandardLap
+import com.example.sensor.SteeringSensorManager
 import com.example.share.RacePosterSharer
 import com.example.voice.VoiceChatManager
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -197,6 +198,12 @@ class WattLoopViewModel(
 
     private val _isChaseCam = MutableStateFlow(true)
     val isChaseCam: StateFlow<Boolean> = _isChaseCam.asStateFlow()
+
+    val steeringManager = SteeringSensorManager(application)
+    val isSteeringSensorAvailable: Boolean = steeringManager.isSensorAvailable
+
+    private val _isSteeringEnabled = MutableStateFlow(false)
+    val isSteeringEnabled: StateFlow<Boolean> = _isSteeringEnabled.asStateFlow()
 
     private val _raceSnapshot = MutableStateFlow(
         RaceEngine.createInitialRace(
@@ -429,6 +436,32 @@ class WattLoopViewModel(
         soundtrackEngine.toggleAudio()
     }
 
+    fun toggleSteering() {
+        val next = !_isSteeringEnabled.value
+        _isSteeringEnabled.value = next
+        if (next && _currentScreen.value == AppScreen.RACE) {
+            steeringManager.start()
+        } else if (!next) {
+            steeringManager.stop()
+        }
+        _raceSnapshot.update { it.copy(isSteeringEnabled = next, playerSteerNormalized = 0f) }
+    }
+
+    fun recenterSteering() {
+        steeringManager.recenter()
+        _statusMessage.value = "Handlebar steering centered!"
+    }
+
+    fun updateFtpFromTimeTrial(newFtpWatts: Int) {
+        val clamped = newFtpWatts.coerceIn(80, 550)
+        viewModelScope.launch {
+            val updated = riderProfile.value.copy(ftpWatts = clamped)
+            profileStore.saveProfile(updated)
+            cloudRepo.saveUserProfile(currentUserId, updated)
+            _statusMessage.value = "FTP updated to ${clamped}W from your 20 km Time Trial!"
+        }
+    }
+
     fun startVoiceChat() {
         voiceManager.startVoiceChat()
     }
@@ -443,6 +476,7 @@ class WattLoopViewModel(
             voiceManager.startVoiceChat()
         }
         soundtrackEngine.start()
+        if (_isSteeringEnabled.value) steeringManager.start()
         val circuit = _previewCircuit.value
         val mode = _selectedRaceMode.value
         val profile = riderProfile.value
@@ -451,7 +485,8 @@ class WattLoopViewModel(
             raceMode = mode,
             playerProfile = profile,
             isHandicapEnabled = _isHandicapEnabled.value,
-            isChaseCam = _isChaseCam.value
+            isChaseCam = _isChaseCam.value,
+            isSteeringEnabled = _isSteeringEnabled.value
         ).copy(
             isRunning = true,
             isVoiceMuted = voiceManager.isMuted.value,
@@ -466,6 +501,7 @@ class WattLoopViewModel(
             voiceManager.startVoiceChat()
         }
         soundtrackEngine.start()
+        if (_isSteeringEnabled.value) steeringManager.start()
         val lap = room.resolveLap()
         val biome = room.resolveBiome()
         val mode = room.resolveRaceMode()
@@ -481,7 +517,8 @@ class WattLoopViewModel(
             localUid = currentUserId,
             playerProfile = riderProfile.value,
             isHandicapEnabled = _isHandicapEnabled.value,
-            isChaseCam = _isChaseCam.value
+            isChaseCam = _isChaseCam.value,
+            isSteeringEnabled = _isSteeringEnabled.value
         ).copy(
             isRunning = true,
             isVoiceMuted = voiceManager.isMuted.value,
@@ -509,6 +546,8 @@ class WattLoopViewModel(
 
         raceLoopJob = viewModelScope.launch {
             var lastNanos = System.nanoTime()
+            var lastTtRoastElapsedMs = -12_000L
+            var ttRoastIndex = 0
             while (isActive) {
                 delay(33L)
                 val nowNanos = System.nanoTime()
@@ -551,6 +590,7 @@ class WattLoopViewModel(
                     0
                 }
 
+                val steerInput = if (_isSteeringEnabled.value) steeringManager.steeringNormalized.value else 0f
                 val nextSnap = RaceEngine.step(
                     snapshot = snap,
                     dtSeconds = dt,
@@ -562,7 +602,8 @@ class WattLoopViewModel(
                     avgCadenceAccumulator = cadenceAccum,
                     sampleTicks = tickCount,
                     avgHrAccumulator = hrAccum,
-                    hrSampleTicks = hrTickCount
+                    hrSampleTicks = hrTickCount,
+                    playerSteerNormalized = steerInput
                 )
 
                 val pAfter = nextSnap.player
@@ -576,9 +617,30 @@ class WattLoopViewModel(
 
                 val speakingNow = voiceManager.isSpeaking.value
                 val mutedNow = voiceManager.isMuted.value
+
+                // Live sarcastic roasting commentary during 20 km Time Trial (every ~22 seconds)
+                var bannerText = nextSnap.activeBannerText
+                var bannerExp = nextSnap.bannerExpiresMs
+                if (nextSnap.raceMode == RaceMode.TIME_TRIAL_20KM &&
+                    !nextSnap.isFinished &&
+                    bannerText == null &&
+                    nextSnap.elapsedMs >= 8_000L &&
+                    nextSnap.elapsedMs - lastTtRoastElapsedMs >= 22_000L
+                ) {
+                    lastTtRoastElapsedMs = nextSnap.elapsedMs
+                    bannerText = RaceCommentary.generateTimeTrialLiveRoast(
+                        snapshot = nextSnap,
+                        playerFtpWatts = riderProfile.value.ftpWatts,
+                        roastIndex = ttRoastIndex++
+                    )
+                    bannerExp = nextSnap.elapsedMs + 6_500L
+                }
+
                 val snapWithVoice = nextSnap.copy(
                     isVoiceMuted = mutedNow,
                     isVoiceSpeaking = speakingNow,
+                    activeBannerText = bannerText,
+                    bannerExpiresMs = bannerExp,
                     riders = nextSnap.riders.map { r ->
                         if (r.isPlayer) r.copy(isSpeaking = speakingNow) else r
                     }
@@ -959,6 +1021,7 @@ class WattLoopViewModel(
         raceLoopJob?.cancel()
         voiceManager.stopVoiceChat()
         soundtrackEngine.stop()
+        steeringManager.stop()
         bleManager.updateSimulatedIncline(0f, forceSend = true)
         _raceSnapshot.update { it.copy(isPaused = false, isRunning = false) }
         _currentScreen.value = AppScreen.PADDOCK
@@ -987,6 +1050,7 @@ class WattLoopViewModel(
         roomWatcherJob?.cancel()
         voiceManager.stopVoiceChat()
         soundtrackEngine.stop()
+        steeringManager.stop()
         bleManager.disconnect()
     }
 }

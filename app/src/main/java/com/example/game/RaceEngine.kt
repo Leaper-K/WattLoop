@@ -81,6 +81,9 @@ data class RaceSnapshot(
     val isOnlineGroupRace: Boolean = false,
     val isHandicapEnabled: Boolean = false,
     val isChaseCam: Boolean = true,
+    val isSteeringEnabled: Boolean = false,
+    val playerSteerNormalized: Float = 0f,
+    val playerBoostRemainingSec: Float = 0f,
     val isVoiceMuted: Boolean = false,
     val isVoiceSpeaking: Boolean = false,
     val activeBannerText: String? = null,
@@ -125,7 +128,8 @@ object RaceEngine {
         raceMode: RaceMode = RaceMode.CIRCUIT_5KM,
         playerProfile: RiderProfile = RiderProfile(),
         isHandicapEnabled: Boolean = false,
-        isChaseCam: Boolean = true
+        isChaseCam: Boolean = true,
+        isSteeringEnabled: Boolean = false
     ): RaceSnapshot {
         val playerFtp = playerProfile.ftpWatts.coerceIn(80, 550).toFloat()
 
@@ -251,6 +255,7 @@ object RaceEngine {
             isOnlineGroupRace = false,
             isHandicapEnabled = isHandicapEnabled,
             isChaseCam = isChaseCam,
+            isSteeringEnabled = isSteeringEnabled,
             riders = riders,
             standings = computeStandings(riders, raceMode),
             isRunning = false
@@ -264,7 +269,8 @@ object RaceEngine {
         localUid: String,
         playerProfile: RiderProfile = RiderProfile(),
         isHandicapEnabled: Boolean = false,
-        isChaseCam: Boolean = true
+        isChaseCam: Boolean = true,
+        isSteeringEnabled: Boolean = false
     ): RaceSnapshot {
         val laneOffsets = listOf(-3.2f, -1.6f, 0f, 1.6f, 3.2f)
         val sortedEntries = roomPlayers.entries
@@ -321,6 +327,7 @@ object RaceEngine {
             isOnlineGroupRace = true,
             isHandicapEnabled = isHandicapEnabled,
             isChaseCam = isChaseCam,
+            isSteeringEnabled = isSteeringEnabled,
             riders = riders,
             standings = computeStandings(riders, raceMode),
             isRunning = false
@@ -379,13 +386,15 @@ object RaceEngine {
         avgCadenceAccumulator: Long = 0L,
         sampleTicks: Long = 0L,
         avgHrAccumulator: Long = 0L,
-        hrSampleTicks: Long = 0L
+        hrSampleTicks: Long = 0L,
+        playerSteerNormalized: Float = 0f
     ): RaceSnapshot {
         if (!snapshot.isRunning || snapshot.isPaused || snapshot.isFinished) return snapshot
         val dt = dtSeconds.coerceIn(0.001f, 0.1f)
         val newElapsedMs = snapshot.elapsedMs + (dt * 1000f).toLong()
         val circuit = snapshot.circuit
         val targetDist = snapshot.targetDistanceMeters
+        var nextBoostSec = (snapshot.playerBoostRemainingSec - dt).coerceAtLeast(0f)
 
         var currentBanner = if (snapshot.activeBannerText != null && newElapsedMs < snapshot.bannerExpiresMs) {
             snapshot.activeBannerText
@@ -467,11 +476,16 @@ object RaceEngine {
                 val gradeSlope = trackSample.gradePercent / 100f
                 val fGravity = RIDER_BIKE_MASS_KG * GRAVITY * gradeSlope
                 val fRoll = RIDER_BIKE_MASS_KG * GRAVITY * CRR
-                val effectiveCda = if (drafting) CDA_BASE * 0.72f else CDA_BASE
+                val boostAeroFactor = if (rider.isPlayer && nextBoostSec > 0f) 0.65f else 1.0f
+                val effectiveCda = (if (drafting) CDA_BASE * 0.72f else CDA_BASE) * boostAeroFactor
                 val fAero = 0.5f * AIR_DENSITY * effectiveCda * v * v
 
-                val pDrive = effWatts * DRIVETRAIN_EFF
-                val fDrive = if (effWatts > 5) (pDrive / v).coerceAtMost(420f) else 0f
+                val boostPowerBonus = if (rider.isPlayer && nextBoostSec > 0f) 1.24f else 1.0f
+                val apexBonus = if (rider.isPlayer && snapshot.isSteeringEnabled &&
+                    trackSample.curvature * rider.lateralOffsetMeters < -0.002f
+                ) 1.03f else 1.0f
+                val pDrive = effWatts * DRIVETRAIN_EFF * boostPowerBonus * apexBonus
+                val fDrive = if (effWatts > 5) (pDrive / v).coerceAtMost(460f) else 0f
                 val fBrake = if (effWatts <= 5) 14f else 0f
 
                 val netForce = fDrive - fGravity - fRoll - fAero - fBrake
@@ -540,6 +554,8 @@ object RaceEngine {
                 }
 
                 val desiredOffset = when {
+                    rider.isPlayer && snapshot.isSteeringEnabled ->
+                        (playerSteerNormalized * 4.0f).coerceIn(-4.2f, 4.2f)
                     rider.isPlayer -> if (drafting) 0f else -1.4f
                     rider.isGhost -> 1.8f
                     else -> {
@@ -547,10 +563,26 @@ object RaceEngine {
                         laneWave.coerceIn(-4.2f, 4.2f)
                     }
                 }
-                val newLateral = rider.lateralOffsetMeters + (desiredOffset - rider.lateralOffsetMeters) * (dt * 2.5f)
+                val lateralSpeed = if (rider.isPlayer && snapshot.isSteeringEnabled) 6.5f else 2.5f
+                val newLateral = rider.lateralOffsetMeters + (desiredOffset - rider.lateralOffsetMeters) * (dt * lateralSpeed)
 
-                val rawLean = (trackSample.curvature * nextSpeedMps * nextSpeedMps * 2.8f)
-                    .coerceIn(-28f, 28f)
+                // Check Mario Kart-style lane boost pads when player steers over one
+                if (rider.isPlayer && !didFinish && nextBoostSec <= 0.1f && circuit.boostPads.isNotEmpty()) {
+                    val wrappedDist = ((clampedDist % circuit.totalLengthMeters) + circuit.totalLengthMeters) % circuit.totalLengthMeters
+                    val hitPad = circuit.boostPads.any { pad ->
+                        abs(wrappedDist - pad.distanceMeters) <= pad.lengthMeters * 0.55f &&
+                            abs(newLateral - pad.lateralOffsetMeters) <= pad.widthMeters * 0.85f
+                    }
+                    if (hitPad) {
+                        nextBoostSec = 3.0f
+                        currentBanner = "⚡ BOOST PAD! +24% TURBO SURGE!"
+                        currentBannerExpires = newElapsedMs + 2600L
+                    }
+                }
+
+                val steerLean = if (rider.isPlayer && snapshot.isSteeringEnabled) playerSteerNormalized * 14f else 0f
+                val rawLean = (trackSample.curvature * nextSpeedMps * nextSpeedMps * 2.8f + steerLean)
+                    .coerceIn(-30f, 30f)
                 val newLean = rider.leanAngleDeg + (rawLean - rider.leanAngleDeg) * (dt * 6f)
 
                 val crankOmega = (targetCadence / 60f) * (2f * PI.toFloat())
@@ -610,7 +642,9 @@ object RaceEngine {
             activeBannerText = currentBanner,
             bannerExpiresMs = currentBannerExpires,
             lapSprintPlacements = mutableLapSprints,
-            summitPlacements = mutableSummitPlacements
+            summitPlacements = mutableSummitPlacements,
+            playerSteerNormalized = if (snapshot.isSteeringEnabled) playerSteerNormalized else 0f,
+            playerBoostRemainingSec = nextBoostSec
         )
     }
 

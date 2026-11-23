@@ -91,6 +91,13 @@ data class TrackSample(
     val gradePercent: Float
 )
 
+data class BoostPad(
+    val distanceMeters: Float,
+    val lateralOffsetMeters: Float,
+    val widthMeters: Float = 2.2f,
+    val lengthMeters: Float = 18.0f
+)
+
 data class CircuitTrack(
     val seed: Long,
     val biome: CircuitBiome,
@@ -102,7 +109,8 @@ data class CircuitTrack(
     val minElevationMeters: Float,
     val maxElevationMeters: Float,
     val maxGradePercent: Float,
-    val komSummits: List<KomSummit> = if (lap == StandardLap.COL_DU_WATT) LapElevationProfiles.colDuWattSummits else emptyList()
+    val komSummits: List<KomSummit> = if (lap == StandardLap.COL_DU_WATT) LapElevationProfiles.colDuWattSummits else emptyList(),
+    val boostPads: List<BoostPad> = emptyList()
 ) {
     fun sampleAtDistance(distanceMeters: Float): TrackSample {
         val wrapped = ((distanceMeters % totalLengthMeters) + totalLengthMeters) % totalLengthMeters
@@ -258,6 +266,13 @@ object CircuitGenerator {
 
         val roadWidth = 14f
         val props = generateProps(rng, biome, samples, roadWidth)
+        val lanePattern = listOf(-2.6f, 2.6f, 0f, -2.5f, 2.5f, 0f)
+        val boostPads = lanePattern.mapIndexed { idx, laneOffset ->
+            BoostPad(
+                distanceMeters = 450f + idx * 780f,
+                lateralOffsetMeters = laneOffset
+            )
+        }
 
         return CircuitTrack(
             seed = seed,
@@ -269,7 +284,8 @@ object CircuitGenerator {
             props = props,
             minElevationMeters = 4f,
             maxElevationMeters = maxElev,
-            maxGradePercent = maxGrade
+            maxGradePercent = maxGrade,
+            boostPads = boostPads
         )
     }
 

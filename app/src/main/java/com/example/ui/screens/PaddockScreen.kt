@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
@@ -105,6 +106,8 @@ fun PaddockScreen(
     selectedBiome: CircuitBiome,
     selectedRaceMode: RaceMode,
     isHandicapEnabled: Boolean = false,
+    isSteeringEnabled: Boolean = false,
+    isSteeringSensorAvailable: Boolean = true,
     trackSeed: Long,
     previewCircuit: CircuitTrack,
     topRecords: List<RaceRecordEntity>,
@@ -115,6 +118,7 @@ fun PaddockScreen(
     onSelectBiome: (CircuitBiome) -> Unit,
     onSelectRaceMode: (RaceMode) -> Unit,
     onToggleHandicap: () -> Unit = {},
+    onToggleSteering: () -> Unit = {},
     onRandomizeSeed: () -> Unit,
     onStartRace: () -> Unit,
     onStartRampTest: () -> Unit,
@@ -171,6 +175,16 @@ fun PaddockScreen(
                         isHandicapEnabled = isHandicapEnabled,
                         playerFtpWatts = riderProfile.ftpWatts,
                         onToggleHandicap = onToggleHandicap
+                    )
+                }
+            }
+
+            item {
+                Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+                    SteeringToggleCard(
+                        isSteeringEnabled = isSteeringEnabled,
+                        isSensorAvailable = isSteeringSensorAvailable,
+                        onToggleSteering = onToggleSteering
                     )
                 }
             }
@@ -314,7 +328,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v1.4",
+                            text = "CLOUD & LEAGUE v1.5",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -636,6 +650,82 @@ private fun RaceModeSelectorCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SteeringToggleCard(
+    isSteeringEnabled: Boolean,
+    isSensorAvailable: Boolean,
+    onToggleSteering: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.5.dp, if (isSteeringEnabled) SkyCyan else MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSteeringEnabled) InkNavy else MaterialTheme.colorScheme.surface
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("paddock_steering_toggle_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = isSensorAvailable, onClick = onToggleSteering)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    color = if (isSteeringEnabled) SkyCyan.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Explore,
+                        contentDescription = null,
+                        tint = if (isSteeringEnabled) SkyCyan else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(10.dp).size(22.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Handlebar Virtual Steering",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isSteeringEnabled) Color.White else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            !isSensorAvailable -> "Gyroscope/rotation sensor not available on this device."
+                            isSteeringEnabled -> "ON • Turn handlebars ±18° to steer, draft & hit lane boost pads."
+                            else -> "OFF • Mount phone on handlebars & tap to steer manually."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.sp,
+                        color = if (isSteeringEnabled) Color(0xFFB5C2DC) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                color = if (isSteeringEnabled) SkyCyan else Color(0xFF475569),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    text = if (isSteeringEnabled) "ON" else "OFF",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = if (isSteeringEnabled) InkNavy else Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
             }
         }
     }
