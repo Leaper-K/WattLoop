@@ -476,7 +476,8 @@ class WattLoopCoreTest {
             isSteeringEnabled = true
         ).copy(isRunning = true)
 
-        repeat(20) {
+        val initialLane = snap.player.lateralOffsetMeters
+        repeat(30) {
             snap = RaceEngine.step(
                 snapshot = snap,
                 dtSeconds = 0.05f,
@@ -485,7 +486,20 @@ class WattLoopCoreTest {
                 playerSteerNormalized = 1.0f
             )
         }
-        assertTrue("Player should steer right toward +4.0m lane", snap.player.lateralOffsetMeters > 2.0f)
+        val steeredLane = snap.player.lateralOffsetMeters
+        assertTrue("Player should steer right across the road", steeredLane > initialLane + 1.5f)
+
+        // Straighten handlebars back to center: rider MUST hold the current lane (not snap back to 0)
+        repeat(20) {
+            snap = RaceEngine.step(
+                snapshot = snap,
+                dtSeconds = 0.05f,
+                playerPowerWatts = 240,
+                playerCadenceRpm = 90,
+                playerSteerNormalized = 0.0f
+            )
+        }
+        assertEquals("Centering handlebars must hold the current lane", steeredLane, snap.player.lateralOffsetMeters, 0.01f)
 
         val roast = RaceCommentary.generateTimeTrialLiveRoast(snap, playerFtpWatts = 220, roastIndex = 0)
         assertTrue("Roast commentary should not be blank", roast.isNotBlank())

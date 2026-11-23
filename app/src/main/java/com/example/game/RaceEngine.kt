@@ -553,18 +553,30 @@ object RaceEngine {
                     }
                 }
 
-                val desiredOffset = when {
-                    rider.isPlayer && snapshot.isSteeringEnabled ->
-                        (playerSteerNormalized * 4.0f).coerceIn(-4.2f, 4.2f)
-                    rider.isPlayer -> if (drafting) 0f else -1.4f
-                    rider.isGhost -> 1.8f
-                    else -> {
-                        val laneWave = sin((newElapsedMs / 1000f) * 0.45f + rider.phaseSeed * 2f) * 3.8f
-                        laneWave.coerceIn(-4.2f, 4.2f)
+                val newLateral: Float
+                val desiredOffset: Float
+                if (rider.isPlayer && snapshot.isSteeringEnabled) {
+                    // True bicycle steering: handlebar angle controls lateral rate of travel
+                    // scaled by forward speed; centering the bars holds the current lane.
+                    val speedFactor = if (nextSpeedMps > 0.3f) {
+                        (nextSpeedMps / 8.5f).coerceIn(0.30f, 1.35f)
+                    } else {
+                        0f
                     }
+                    val lateralVelocityMps = playerSteerNormalized * 3.4f * speedFactor
+                    newLateral = (rider.lateralOffsetMeters + lateralVelocityMps * dt).coerceIn(-4.2f, 4.2f)
+                    desiredOffset = newLateral
+                } else {
+                    desiredOffset = when {
+                        rider.isPlayer -> if (drafting) 0f else -1.4f
+                        rider.isGhost -> 1.8f
+                        else -> {
+                            val laneWave = sin((newElapsedMs / 1000f) * 0.45f + rider.phaseSeed * 2f) * 3.8f
+                            laneWave.coerceIn(-4.2f, 4.2f)
+                        }
+                    }
+                    newLateral = rider.lateralOffsetMeters + (desiredOffset - rider.lateralOffsetMeters) * (dt * 2.5f)
                 }
-                val lateralSpeed = if (rider.isPlayer && snapshot.isSteeringEnabled) 6.5f else 2.5f
-                val newLateral = rider.lateralOffsetMeters + (desiredOffset - rider.lateralOffsetMeters) * (dt * lateralSpeed)
 
                 // Check Mario Kart-style lane boost pads when player steers over one
                 if (rider.isPlayer && !didFinish && nextBoostSec <= 0.1f && circuit.boostPads.isNotEmpty()) {
