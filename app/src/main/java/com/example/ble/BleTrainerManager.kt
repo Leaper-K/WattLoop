@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -141,11 +142,17 @@ class BleTrainerManager(
             )
         }
 
+        val filters = listOf(
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.FTMS_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.CSC_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.CPS_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.HEART_RATE_SERVICE)).build()
+        )
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        scanner?.startScan(null, settings, scanCallback)
+        scanner?.startScan(filters, settings, scanCallback)
         scanTimeoutJob?.cancel()
         scanTimeoutJob = scope.launch(Dispatchers.Main) {
             delay(12_000L)
@@ -198,8 +205,8 @@ class BleTrainerManager(
             val hasHrm = uuids.contains(ParcelUuid(FtmsUuids.HEART_RATE_SERVICE))
             val devName = (record?.deviceName ?: device.name).orEmpty().trim()
 
-            // Show devices advertising cycling/HR services or named devices
-            if (!hasFtms && !hasCsc && !hasCps && !hasHrm && devName.isBlank()) return
+            // Strictly show only cycling trainers/power/cadence sensors and Heart Rate Monitors
+            if (!hasFtms && !hasCsc && !hasCps && !hasHrm) return
 
             val entry = ScannedTrainerDevice(
                 name = devName.ifBlank { if (hasHrm) "BLE Heart Rate Monitor" else "BLE Cycling Sensor" },
