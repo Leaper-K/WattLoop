@@ -107,6 +107,10 @@ fun RaceScreen(
     playerFtpWatts: Int,
     leaderboardExpanded: Boolean,
     isAudioEnabled: Boolean = true,
+    isStravaConnected: Boolean = false,
+    isStravaUploading: Boolean = false,
+    isStravaUploaded: Boolean = false,
+    stravaUploadFeedback: String? = null,
     onManualEffortChange: (Int) -> Unit,
     onSprintBurst: () -> Unit,
     onToggleLeaderboard: () -> Unit,
@@ -119,6 +123,7 @@ fun RaceScreen(
     onUpdateFtpFromTt: (Int) -> Unit = {},
     onOpenBleSheet: () -> Unit,
     onSharePoster: () -> Unit,
+    onUploadToStrava: () -> Unit = {},
     onRestartRace: () -> Unit,
     onExitToPaddock: () -> Unit
 ) {
@@ -420,7 +425,12 @@ fun RaceScreen(
             FinishPodiumOverlay(
                 snapshot = snapshot,
                 playerFtpWatts = playerFtpWatts,
+                isStravaConnected = isStravaConnected,
+                isStravaUploading = isStravaUploading,
+                isStravaUploaded = isStravaUploaded,
+                stravaUploadFeedback = stravaUploadFeedback,
                 onUpdateFtpFromTt = onUpdateFtpFromTt,
+                onUploadToStrava = onUploadToStrava,
                 onSharePoster = onSharePoster,
                 onRestart = onRestartRace,
                 onExit = onExitToPaddock
@@ -1232,7 +1242,12 @@ private fun PauseOverlay(
 private fun FinishPodiumOverlay(
     snapshot: RaceSnapshot,
     playerFtpWatts: Int,
+    isStravaConnected: Boolean,
+    isStravaUploading: Boolean,
+    isStravaUploaded: Boolean,
+    stravaUploadFeedback: String?,
     onUpdateFtpFromTt: (Int) -> Unit,
+    onUploadToStrava: () -> Unit,
     onSharePoster: () -> Unit,
     onRestart: () -> Unit,
     onExit: () -> Unit
@@ -1457,6 +1472,40 @@ private fun FinishPodiumOverlay(
                 }
 
                 Button(
+                    onClick = onUploadToStrava,
+                    enabled = !isStravaUploading && !isStravaUploaded,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isStravaUploaded) Color(0xFF334155) else Color(0xFFFC4C02),
+                        contentColor = Color.White,
+                        disabledContainerColor = Color(0xFF334155),
+                        disabledContentColor = if (isStravaUploaded) MintSprint else Color(0xFFCBD5E1)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("upload_strava_button")
+                ) {
+                    Text(
+                        text = when {
+                            isStravaUploading -> "Uploading .TCX to Strava..."
+                            isStravaUploaded -> "Uploaded to Strava ✓"
+                            isStravaConnected -> "Upload Workout to Strava (.TCX)"
+                            else -> "Connect & Upload to Strava"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (!stravaUploadFeedback.isNullOrBlank() && !isStravaUploaded) {
+                    Text(
+                        text = stravaUploadFeedback,
+                        color = CoralClimb,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Button(
                     onClick = onSharePoster,
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue, contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
@@ -1467,7 +1516,7 @@ private fun FinishPodiumOverlay(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Share Course Card (Strava / PNG)", fontWeight = FontWeight.Bold)
+                    Text("Share Course Card (PNG)", fontWeight = FontWeight.Bold)
                 }
 
                 Row(

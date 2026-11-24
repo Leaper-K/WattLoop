@@ -117,7 +117,7 @@ object RacePosterSharer {
         paint.color = inkNavy
         paint.textSize = 28f
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        canvas.drawText("WATTLOOP v1.5", 86f, 100f, paint)
+        canvas.drawText("WATTLOOP v1.6", 86f, 100f, paint)
 
         // Title & rider
         paint.color = 0xFFFFFFFF.toInt()

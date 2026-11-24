@@ -126,7 +126,7 @@ fun AuthScreen(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "WATTLOOP v1.5 • CLOUD EDITION",
+                            text = "WATTLOOP v1.6 • CLOUD EDITION",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

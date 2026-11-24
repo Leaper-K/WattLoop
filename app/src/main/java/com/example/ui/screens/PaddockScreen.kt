@@ -82,6 +82,7 @@ import com.example.game.CircuitTrack
 import com.example.game.RaceEngine
 import com.example.game.RaceMode
 import com.example.game.StandardLap
+import com.example.strava.StravaConnectionState
 import com.example.ui.components.CartoonAvatarCanvas
 import com.example.ui.components.CircuitMiniMapPreview
 import com.example.ui.components.ElevationRibbonCanvas
@@ -108,6 +109,7 @@ fun PaddockScreen(
     isHandicapEnabled: Boolean = false,
     isSteeringEnabled: Boolean = false,
     isSteeringSensorAvailable: Boolean = true,
+    stravaState: StravaConnectionState = StravaConnectionState(),
     trackSeed: Long,
     previewCircuit: CircuitTrack,
     topRecords: List<RaceRecordEntity>,
@@ -119,6 +121,8 @@ fun PaddockScreen(
     onSelectRaceMode: (RaceMode) -> Unit,
     onToggleHandicap: () -> Unit = {},
     onToggleSteering: () -> Unit = {},
+    onConnectStrava: () -> Unit = {},
+    onDisconnectStrava: () -> Unit = {},
     onRandomizeSeed: () -> Unit,
     onStartRace: () -> Unit,
     onStartRampTest: () -> Unit,
@@ -153,8 +157,11 @@ fun PaddockScreen(
                     RiderAndTrainingCard(
                         riderProfile = riderProfile,
                         riderUniqueIdLabel = riderUniqueIdLabel,
+                        stravaState = stravaState,
                         onEditProfile = onOpenProfileSheet,
-                        onStartRampTest = onStartRampTest
+                        onStartRampTest = onStartRampTest,
+                        onConnectStrava = onConnectStrava,
+                        onDisconnectStrava = onDisconnectStrava
                     )
                 }
             }
@@ -328,7 +335,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v1.5",
+                            text = "CLOUD & LEAGUE v1.6",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -460,8 +467,11 @@ private fun HeroBannerCard(
 private fun RiderAndTrainingCard(
     riderProfile: RiderProfile,
     riderUniqueIdLabel: String = "",
+    stravaState: StravaConnectionState = StravaConnectionState(),
     onEditProfile: () -> Unit,
-    onStartRampTest: () -> Unit
+    onStartRampTest: () -> Unit,
+    onConnectStrava: () -> Unit = {},
+    onDisconnectStrava: () -> Unit = {}
 ) {
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -567,6 +577,61 @@ private fun RiderAndTrainingCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text("FTP Ramp Test", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Strava Direct Workout Sync row
+            if (stravaState.isConfigured) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (stravaState.isConnected) {
+                        Surface(
+                            color = Color(0x26FC4C02),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFC4C02)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Strava Connected: ${stravaState.athleteName.ifBlank { "Athlete" }} ✓",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFFFF8A50),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                        Button(
+                            onClick = onDisconnectStrava,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF475569),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text("Disconnect", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = onConnectStrava,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFC4C02),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .testTag("connect_strava_button")
+                        ) {
+                            Text("Connect Strava for Direct Workout Upload", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }

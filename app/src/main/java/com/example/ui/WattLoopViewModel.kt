@@ -31,6 +31,10 @@ import com.example.game.RampTestState
 import com.example.game.StandardLap
 import com.example.sensor.SteeringSensorManager
 import com.example.share.RacePosterSharer
+import com.example.strava.StravaConnectionState
+import com.example.strava.StravaManager
+import com.example.strava.TcxWorkoutBuilder
+import com.example.strava.WorkoutTrackpoint
 import com.example.voice.VoiceChatManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -204,6 +208,27 @@ class WattLoopViewModel(
 
     private val _isSteeringEnabled = MutableStateFlow(false)
     val isSteeringEnabled: StateFlow<Boolean> = _isSteeringEnabled.asStateFlow()
+
+    val stravaManager = StravaManager(application)
+    val stravaState: StateFlow<StravaConnectionState> = stravaManager.connectionStateFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = StravaConnectionState(isConfigured = stravaManager.isConfigured)
+        )
+
+    private val _isStravaUploading = MutableStateFlow(false)
+    val isStravaUploading: StateFlow<Boolean> = _isStravaUploading.asStateFlow()
+
+    private val _stravaUploadedForRace = MutableStateFlow(false)
+    val stravaUploadedForRace: StateFlow<Boolean> = _stravaUploadedForRace.asStateFlow()
+
+    private val _stravaUploadFeedback = MutableStateFlow<String?>(null)
+    val stravaUploadFeedback: StateFlow<String?> = _stravaUploadFeedback.asStateFlow()
+
+    private var raceStartEpochMs = 0L
+    private val workoutTrackpoints = mutableListOf<WorkoutTrackpoint>()
+    private var pendingStravaUploadAfterAuth = false
 
     private val _raceSnapshot = MutableStateFlow(
         RaceEngine.createInitialRace(
@@ -464,6 +489,93 @@ class WattLoopViewModel(
         }
     }
 
+    fun connectStrava(context: Context) {
+        if (!stravaManager.isConfigured) {
+            _statusMessage.value = "Strava API credentials are not configured."
+            return
+        }
+        try {
+            context.startActivity(stravaManager.buildAuthorizeIntent())
+        } catch (e: Exception) {
+            _statusMessage.value = "Could not open Strava login: ${e.localizedMessage ?: "error"}"
+        }
+    }
+
+    fun disconnectStrava() {
+        viewModelScope.launch {
+            stravaManager.disconnect()
+            _statusMessage.value = "Disconnected from Strava."
+        }
+    }
+
+    fun handleStravaOAuthCode(code: String) {
+        viewModelScope.launch {
+            _statusMessage.value = "Connecting to Strava..."
+            val res = stravaManager.exchangeAuthorizationCode(code)
+            res.onSuccess { athleteName ->
+                _statusMessage.value = "Connected to Strava as $athleteName!"
+                if (pendingStravaUploadAfterAuth && _raceSnapshot.value.isFinished) {
+                    pendingStravaUploadAfterAuth = false
+                    uploadCurrentRaceToStravaInternal()
+                }
+            }.onFailure { err ->
+                pendingStravaUploadAfterAuth = false
+                _statusMessage.value = err.message ?: "Strava authorization failed."
+            }
+        }
+    }
+
+    fun uploadCurrentRaceToStrava(context: Context) {
+        if (_isStravaUploading.value || _stravaUploadedForRace.value) return
+        if (!stravaState.value.isConnected) {
+            pendingStravaUploadAfterAuth = true
+            connectStrava(context)
+            return
+        }
+        viewModelScope.launch {
+            uploadCurrentRaceToStravaInternal()
+        }
+    }
+
+    private suspend fun uploadCurrentRaceToStravaInternal() {
+        val snap = _raceSnapshot.value
+        _isStravaUploading.value = true
+        _stravaUploadFeedback.value = null
+
+        val durationMs = snap.player.finishTimeMs ?: snap.elapsedMs
+        val startMs = if (raceStartEpochMs > 0L) raceStartEpochMs else (System.currentTimeMillis() - durationMs)
+        val title = "WattLoop: ${snap.circuit.lap.displayName} (${snap.raceMode.shortLabel})"
+        val comment = RaceCommentary.generate(snap, riderProfile.value.ftpWatts, snap.isOnlineGroupRace)
+        val desc = "P${snap.playerRank}/${snap.riders.size} • ${snap.avgPlayerWatts}W avg • " +
+            "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max\n" +
+            "\"${comment.quip}\" — Recorded with WattLoop v1.6"
+
+        val tcxXml = TcxWorkoutBuilder.buildTcxXml(
+            workoutName = title,
+            startTimeMillis = startMs,
+            durationMs = durationMs,
+            totalDistanceMeters = snap.player.distanceMeters,
+            avgWatts = snap.avgPlayerWatts,
+            trackpoints = workoutTrackpoints.toList()
+        )
+
+        val result = stravaManager.uploadTcxWorkout(
+            tcxXml = tcxXml,
+            title = title,
+            description = desc
+        )
+        _isStravaUploading.value = false
+        result.onSuccess {
+            _stravaUploadedForRace.value = true
+            _stravaUploadFeedback.value = "Uploaded to Strava ✓"
+            _statusMessage.value = "Workout uploaded to Strava!"
+        }.onFailure { err ->
+            val msg = err.message ?: "Strava upload failed."
+            _stravaUploadFeedback.value = msg
+            _statusMessage.value = msg
+        }
+    }
+
     fun updateFtpFromTimeTrial(newFtpWatts: Int) {
         val clamped = newFtpWatts.coerceIn(80, 550)
         viewModelScope.launch {
@@ -550,6 +662,11 @@ class WattLoopViewModel(
         hrTickCount = 0L
         recordSavedForCurrentRace = false
         lastCloudSyncElapsedMs = -2000L
+        raceStartEpochMs = System.currentTimeMillis()
+        workoutTrackpoints.clear()
+        _stravaUploadedForRace.value = false
+        _stravaUploadFeedback.value = null
+        pendingStravaUploadAfterAuth = false
 
         _raceSnapshot.value = initialSnapshot
         _currentScreen.value = AppScreen.RACE
@@ -560,6 +677,7 @@ class WattLoopViewModel(
             var lastNanos = System.nanoTime()
             var lastTtRoastElapsedMs = -12_000L
             var ttRoastIndex = 0
+            var lastTrackpointElapsedMs = -1000L
             while (isActive) {
                 delay(33L)
                 val nowNanos = System.nanoTime()
@@ -659,6 +777,22 @@ class WattLoopViewModel(
                 )
 
                 _raceSnapshot.value = snapWithVoice
+
+                // Record 1 Hz telemetry trackpoint for Strava .TCX upload
+                if (snapWithVoice.isFinished || snapWithVoice.elapsedMs - lastTrackpointElapsedMs >= 1000L) {
+                    lastTrackpointElapsedMs = snapWithVoice.elapsedMs
+                    workoutTrackpoints.add(
+                        WorkoutTrackpoint(
+                            timestampMillis = raceStartEpochMs + snapWithVoice.elapsedMs,
+                            distanceMeters = pAfter.distanceMeters,
+                            altitudeMeters = snapWithVoice.playerElevationMeters,
+                            speedMps = pAfter.speedMps,
+                            watts = pAfter.powerWatts,
+                            cadenceRpm = pAfter.cadenceRpm,
+                            heartRateBpm = activeHrBpm
+                        )
+                    )
+                }
 
                 val isSprint = nowMs < manual.boostActiveUntilMs || snapWithVoice.player.powerWatts > 340
                 val nearSummitOrPrime = snapWithVoice.activeBannerText != null

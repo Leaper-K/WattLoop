@@ -504,4 +504,26 @@ class WattLoopCoreTest {
         val roast = RaceCommentary.generateTimeTrialLiveRoast(snap, playerFtpWatts = 220, roastIndex = 0)
         assertTrue("Roast commentary should not be blank", roast.isNotBlank())
     }
+
+    @Test
+    fun tcxWorkoutBuilder_generatesValidStravaTcxWithWattsAndHr() {
+        val startMs = 1_760_000_000_000L
+        val trackpoints = listOf(
+            com.example.strava.WorkoutTrackpoint(startMs, 0f, 12.0f, 9.5f, 240, 88, 142),
+            com.example.strava.WorkoutTrackpoint(startMs + 1000L, 9.5f, 12.4f, 10.2f, 265, 92, 148)
+        )
+        val xml = com.example.strava.TcxWorkoutBuilder.buildTcxXml(
+            workoutName = "WattLoop: Pancake Alley (5 KM)",
+            startTimeMillis = startMs,
+            durationMs = 60_000L,
+            totalDistanceMeters = 5000f,
+            avgWatts = 252,
+            trackpoints = trackpoints
+        )
+        assertTrue("TCX should declare TrainingCenterDatabase", xml.contains("<TrainingCenterDatabase"))
+        assertTrue("TCX should include Activity Sport=\"Biking\"", xml.contains("""<Activity Sport="Biking">"""))
+        assertTrue("TCX should include Watts extension", xml.contains("<ns3:Watts>265</ns3:Watts>"))
+        assertTrue("TCX should include HeartRateBpm", xml.contains("<HeartRateBpm><Value>148</Value></HeartRateBpm>"))
+        assertTrue("TCX should include Cadence", xml.contains("<Cadence>92</Cadence>"))
+    }
 }

@@ -68,21 +68,50 @@ import com.example.ui.theme.WattLoopTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val _stravaOAuthCode = MutableStateFlow<String?>(null)
+    private val stravaOAuthCode: StateFlow<String?> = _stravaOAuthCode.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractStravaCodeFromIntent(intent)
         enableEdgeToEdge()
         setContent {
             WattLoopTheme {
-                WattLoopRoot()
+                WattLoopRoot(
+                    stravaOAuthCodeFlow = stravaOAuthCode,
+                    onConsumeStravaCode = { _stravaOAuthCode.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractStravaCodeFromIntent(intent)
+    }
+
+    private fun extractStravaCodeFromIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "wattloop" && data.host == "localhost") {
+            val code = data.getQueryParameter("code")
+            if (!code.isNullOrBlank()) {
+                _stravaOAuthCode.value = code
             }
         }
     }
 }
 
 @Composable
-fun WattLoopRoot() {
+fun WattLoopRoot(
+    stravaOAuthCodeFlow: StateFlow<String?>,
+    onConsumeStravaCode: () -> Unit
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -118,6 +147,8 @@ fun WattLoopRoot() {
             WattLoopApp(
                 viewModel = viewModel,
                 userEmail = user.email,
+                stravaOAuthCodeFlow = stravaOAuthCodeFlow,
+                onConsumeStravaCode = onConsumeStravaCode,
                 onSignedOut = { currentUser = Firebase.auth.currentUser }
             )
         }
@@ -128,6 +159,8 @@ fun WattLoopRoot() {
 fun WattLoopApp(
     viewModel: WattLoopViewModel,
     userEmail: String?,
+    stravaOAuthCodeFlow: StateFlow<String?>,
+    onConsumeStravaCode: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -157,6 +190,17 @@ fun WattLoopApp(
     val cloudBusy by viewModel.cloudBusy.collectAsStateWithLifecycle()
     val isAudioEnabled by viewModel.isAudioEnabled.collectAsStateWithLifecycle()
     val needsNicknameSetup by viewModel.needsNicknameSetup.collectAsStateWithLifecycle()
+    val stravaState by viewModel.stravaState.collectAsStateWithLifecycle()
+    val isStravaUploading by viewModel.isStravaUploading.collectAsStateWithLifecycle()
+    val stravaUploadedForRace by viewModel.stravaUploadedForRace.collectAsStateWithLifecycle()
+    val stravaUploadFeedback by viewModel.stravaUploadFeedback.collectAsStateWithLifecycle()
+    val incomingStravaCode by stravaOAuthCodeFlow.collectAsStateWithLifecycle()
+
+    LaunchedEffect(incomingStravaCode) {
+        val code = incomingStravaCode ?: return@LaunchedEffect
+        onConsumeStravaCode()
+        viewModel.handleStravaOAuthCode(code)
+    }
 
     var showBleSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
@@ -284,6 +328,7 @@ fun WattLoopApp(
                                             isHandicapEnabled = isHandicapEnabled,
                                             isSteeringEnabled = isSteeringEnabled,
                                             isSteeringSensorAvailable = viewModel.isSteeringSensorAvailable,
+                                            stravaState = stravaState,
                                             trackSeed = trackSeed,
                                             previewCircuit = previewCircuit,
                                             topRecords = topRecords,
@@ -298,6 +343,8 @@ fun WattLoopApp(
                                             onSelectRaceMode = viewModel::selectRaceMode,
                                             onToggleHandicap = viewModel::toggleHandicap,
                                             onToggleSteering = viewModel::toggleSteering,
+                                            onConnectStrava = { viewModel.connectStrava(context) },
+                                            onDisconnectStrava = viewModel::disconnectStrava,
                                             onRandomizeSeed = viewModel::randomizeSeed,
                                             onStartRace = viewModel::startRace,
                                             onStartRampTest = viewModel::startRampTest,
@@ -351,6 +398,10 @@ fun WattLoopApp(
                     playerFtpWatts = riderProfile.ftpWatts,
                     leaderboardExpanded = leaderboardExpanded,
                     isAudioEnabled = isAudioEnabled,
+                    isStravaConnected = stravaState.isConnected,
+                    isStravaUploading = isStravaUploading,
+                    isStravaUploaded = stravaUploadedForRace,
+                    stravaUploadFeedback = stravaUploadFeedback,
                     onManualEffortChange = viewModel::setManualEffortWatts,
                     onSprintBurst = viewModel::triggerPedalSprintBurst,
                     onToggleLeaderboard = viewModel::toggleLeaderboardExpanded,
@@ -376,6 +427,7 @@ fun WattLoopApp(
                         showBleSheet = true
                     },
                     onSharePoster = { viewModel.shareRacePoster(context) },
+                    onUploadToStrava = { viewModel.uploadCurrentRaceToStrava(context) },
                     onRestartRace = viewModel::startRace,
                     onExitToPaddock = viewModel::exitToPaddock
                 )

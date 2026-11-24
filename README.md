@@ -1,4 +1,4 @@
-# WattLoop (v1.5)
+# WattLoop (v1.6)
 
 **WattLoop** is an Android indoor smart-bike trainer racing game built with Kotlin and Jetpack Compose. Connect a Bluetooth smart trainer (FTMS) and heart rate monitor—or ride in manual mode—to race AI pelotons and live online lobbies across stylized cartoon circuits, mountain passes, points races, and FTP ramp tests.
 
@@ -53,6 +53,11 @@ WattLoop was iteratively designed and built through a series of natural-language
 > *"Use the phone's motion sensors as virtual steering when mounted on the handlebars, recalculate FTP after a 20 km Time Trial with an option to update the rider's profile, and add live roasting-style sarcastic commentary during the 20 km Time Trial."*
 
 - **Result:** Added magnetometer-free `TYPE_GAME_ROTATION_VECTOR` handlebar steering (`±18°` lock, deadzone, vibration smoothing, live HUD steering bar + one-tap `CENTER`, and glowing Mario Kart-style lane **Boost Pads**), post-TT FTP estimation with a one-tap **Update My FTP** button, and live context-aware roasting banners during the 20 km Time Trial.
+
+### 9. Decluttered HUD, BLE Filtering & Direct Strava Upload (v1.6)
+> *"Switch handlebar steering to true lane-holding heading physics, declutter the race HUD into a Race Settings modal with a one-tap Screenshot button, filter Bluetooth scans strictly to trainers & HRMs, and add direct Strava workout upload."*
+
+- **Result:** Upgraded steering to true speed-scaled heading/velocity lane holding, moved steering/Bluetooth/audio into an in-race **Settings (⚙️)** modal, replaced the camera toggle with a one-tap **Screenshot (📸)** saver (`Pictures/WattLoop`), restricted BLE scans strictly to cycling trainers and HRMs, and added 1 Hz `.TCX` telemetry recording with direct **Strava OAuth2 & VirtualRide workout upload**.
 
 ---
 
