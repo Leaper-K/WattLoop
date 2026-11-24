@@ -367,12 +367,20 @@ class WattLoopViewModel(
         bleManager.connectHrm(device)
     }
 
+    fun connectAuxSensor(device: ScannedTrainerDevice) {
+        bleManager.connectAuxSensor(device)
+    }
+
     fun disconnectTrainer() {
         bleManager.disconnectTrainerOnly()
     }
 
     fun disconnectHrm() {
         bleManager.disconnectHrm()
+    }
+
+    fun disconnectAuxSensor() {
+        bleManager.disconnectAuxSensor()
     }
 
     fun selectLap(lap: StandardLap) {
@@ -721,7 +729,8 @@ class WattLoopViewModel(
                 if (!snap.isRunning || snap.isPaused || snap.isFinished) continue
 
                 val ble = bleState.value
-                val isBleConnected = ble.connectionState == BleConnectionState.CONNECTED
+                val isBleConnected = ble.connectionState == BleConnectionState.CONNECTED ||
+                    ble.auxConnectionState == BleConnectionState.CONNECTED
                 val nowMs = System.currentTimeMillis()
                 val manual = _manualInput.value
                 val sprintBonus = if (nowMs < manual.boostActiveUntilMs) 115 else 0
@@ -891,7 +900,8 @@ class WattLoopViewModel(
                 if (!current.isRunning || current.isFinished) continue
 
                 val ble = bleState.value
-                val isBleConnected = ble.connectionState == BleConnectionState.CONNECTED
+                val isBleConnected = ble.connectionState == BleConnectionState.CONNECTED ||
+                    ble.auxConnectionState == BleConnectionState.CONNECTED
                 val nowMs = System.currentTimeMillis()
                 val manual = _manualInput.value
 

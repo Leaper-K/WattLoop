@@ -133,7 +133,9 @@ fun RaceScreen(
 
     val player = snapshot.player
     val isBleConnected = bleState.connectionState == BleConnectionState.CONNECTED
-    val isAnySensorConnected = isBleConnected || bleState.hrmConnectionState == BleConnectionState.CONNECTED
+    val isAuxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
+    val isPowerSensorConnected = isBleConnected || isAuxConnected
+    val isAnySensorConnected = isPowerSensorConnected || bleState.hrmConnectionState == BleConnectionState.CONNECTED
     var showRaceSettings by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -395,7 +397,7 @@ fun RaceScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (!isBleConnected) {
+            if (!isPowerSensorConnected) {
                 ManualPedalStrip(
                     manualInput = manualInput,
                     onManualEffortChange = onManualEffortChange,
@@ -443,6 +445,7 @@ fun RaceScreen(
                 snapshot = snapshot,
                 isAnySensorConnected = isAnySensorConnected,
                 isBleConnected = isBleConnected,
+                isAuxConnected = isAuxConnected,
                 isHrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED,
                 isAudioEnabled = isAudioEnabled,
                 onToggleSteering = onToggleSteering,
@@ -463,6 +466,7 @@ private fun RaceSettingsDialog(
     snapshot: RaceSnapshot,
     isAnySensorConnected: Boolean,
     isBleConnected: Boolean,
+    isAuxConnected: Boolean,
     isHrmConnected: Boolean,
     isAudioEnabled: Boolean,
     onToggleSteering: () -> Unit,
@@ -655,11 +659,15 @@ private fun RaceSettingsDialog(
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
-                                val bleSummary = when {
-                                    isBleConnected && isHrmConnected -> "Trainer + HRM Connected"
-                                    isBleConnected -> "Smart Trainer Connected"
-                                    isHrmConnected -> "HRM Connected"
-                                    else -> "Not connected (Manual mode)"
+                                val connectedParts = buildList {
+                                    if (isBleConnected) add("Trainer")
+                                    if (isAuxConnected) add("Power/Cad")
+                                    if (isHrmConnected) add("HRM")
+                                }
+                                val bleSummary = if (connectedParts.isEmpty()) {
+                                    "Not connected (Manual mode)"
+                                } else {
+                                    "${connectedParts.joinToString(" + ")} Connected"
                                 }
                                 Text(
                                     text = bleSummary,

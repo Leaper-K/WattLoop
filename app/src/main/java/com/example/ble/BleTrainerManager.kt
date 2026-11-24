@@ -51,6 +51,7 @@ class BleTrainerManager(
     private var scanTimeoutJob: Job? = null
     private var gatt: BluetoothGatt? = null
     private var hrmGatt: BluetoothGatt? = null
+    private var auxSensorGatt: BluetoothGatt? = null
     private var controlPointChar: BluetoothGattCharacteristic? = null
 
     private sealed class GattOp {
@@ -258,6 +259,16 @@ class BleTrainerManager(
             return
         }
 
+        // If a primary trainer is already connected and user taps a standalone power/cadence sensor,
+        // connect it into the 3rd auxiliary BLE slot without dropping the trainer!
+        if (_uiState.value.connectionState == BleConnectionState.CONNECTED &&
+            !scanned.supportsFtms &&
+            (scanned.supportsCps || scanned.supportsCsc)
+        ) {
+            connectAuxSensor(scanned)
+            return
+        }
+
         disconnectTrainerOnly()
 
         val device: BluetoothDevice = scanned.device
@@ -298,10 +309,37 @@ class BleTrainerManager(
         hrmGatt = device.connectGatt(context, false, hrmGattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
+    /**
+     * Connects a 3rd simultaneous BLE sensor (standalone Power Meter or Cadence/Speed sensor)
+     * alongside an active Smart Trainer and Heart Rate Monitor.
+     */
+    @SuppressLint("MissingPermission")
+    fun connectAuxSensor(scanned: ScannedTrainerDevice) {
+        if (!hasBlePermissions()) return
+        stopScan()
+        disconnectAuxSensor()
+
+        val device: BluetoothDevice = scanned.device
+            ?: bluetoothAdapter?.getRemoteDevice(scanned.address)
+            ?: return
+
+        _uiState.update {
+            it.copy(
+                auxConnectionState = BleConnectionState.CONNECTING,
+                connectedAuxName = scanned.name,
+                connectedAuxAddress = scanned.address,
+                statusMessage = "Connecting sensor ${scanned.name}..."
+            )
+        }
+
+        auxSensorGatt = device.connectGatt(context, false, auxGattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
     @SuppressLint("MissingPermission")
     fun disconnect() {
         disconnectTrainerOnly()
         disconnectHrm()
+        disconnectAuxSensor()
     }
 
     @SuppressLint("MissingPermission")
@@ -375,6 +413,29 @@ class BleTrainerManager(
                     heartRateBpm = 0,
                     lastHrmPacketMillis = 0L
                 )
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun disconnectAuxSensor() {
+        auxSensorGatt?.let { active ->
+            if (hasBlePermissions()) {
+                try {
+                    active.disconnect()
+                    active.close()
+                } catch (e: Exception) {
+                    Log.w(tag, "disconnectAuxSensor error: ${e.message}")
+                }
+            }
+        }
+        auxSensorGatt = null
+
+        _uiState.update {
+            it.copy(
+                auxConnectionState = BleConnectionState.DISCONNECTED,
+                connectedAuxName = null,
+                connectedAuxAddress = null
             )
         }
     }
@@ -776,6 +837,59 @@ class BleTrainerManager(
 
             activeGatt.setCharacteristicNotification(hrChar, true)
             val ccc = hrChar.getDescriptor(FtmsUuids.CCC_DESCRIPTOR) ?: return
+            writeDescriptorCompat(activeGatt, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        }
+
+        @Deprecated("Deprecated in API 33")
+        override fun onCharacteristicChanged(
+            activeGatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            @Suppress("DEPRECATION")
+            val bytes = characteristic.value ?: return
+            handleCharacteristicBytes(characteristic.uuid, bytes)
+        }
+
+        override fun onCharacteristicChanged(
+            activeGatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            handleCharacteristicBytes(characteristic.uuid, value)
+        }
+    }
+
+    private val auxGattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(activeGatt: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                _uiState.update {
+                    it.copy(
+                        auxConnectionState = BleConnectionState.CONNECTED,
+                        statusMessage = "Power/Cadence sensor connected"
+                    )
+                }
+                if (hasBlePermissions()) {
+                    activeGatt.discoverServices()
+                }
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                scope.launch(Dispatchers.Main) {
+                    disconnectAuxSensor()
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onServicesDiscovered(activeGatt: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS || !hasBlePermissions()) return
+            val cpsChar = activeGatt.getService(FtmsUuids.CPS_SERVICE)
+                ?.getCharacteristic(FtmsUuids.CPS_MEASUREMENT)
+            val cscChar = activeGatt.getService(FtmsUuids.CSC_SERVICE)
+                ?.getCharacteristic(FtmsUuids.CSC_MEASUREMENT)
+            val targetChar = cpsChar ?: cscChar ?: return
+
+            activeGatt.setCharacteristicNotification(targetChar, true)
+            val ccc = targetChar.getDescriptor(FtmsUuids.CCC_DESCRIPTOR) ?: return
             writeDescriptorCompat(activeGatt, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
         }
 

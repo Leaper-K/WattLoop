@@ -65,11 +65,14 @@ fun BleScannerSheet(
     onStopScan: () -> Unit,
     onSelectTrainer: (ScannedTrainerDevice) -> Unit,
     onSelectHrm: (ScannedTrainerDevice) -> Unit,
+    onSelectAuxSensor: (ScannedTrainerDevice) -> Unit = {},
     onDisconnectTrainer: () -> Unit,
-    onDisconnectHrm: () -> Unit
+    onDisconnectHrm: () -> Unit,
+    onDisconnectAuxSensor: () -> Unit = {}
 ) {
     val trainerConnected = bleState.connectionState == BleConnectionState.CONNECTED
     val hrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED
+    val auxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -95,7 +98,7 @@ fun BleScannerSheet(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = when {
-                                trainerConnected || hrmConnected -> Icons.Rounded.BluetoothConnected
+                                trainerConnected || hrmConnected || auxConnected -> Icons.Rounded.BluetoothConnected
                                 bleState.isScanning -> Icons.Rounded.BluetoothSearching
                                 else -> Icons.Rounded.Bluetooth
                             },
@@ -106,7 +109,7 @@ fun BleScannerSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Trainer & Heart Rate Sensors",
+                        text = "Bluetooth Sensors (3 Slots)",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
@@ -225,6 +228,53 @@ fun BleScannerSheet(
                 }
             }
 
+            if (auxConnected) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF5EA)),
+                    border = BorderStroke(1.5.dp, Color(0xFFFF8C24)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Connected Power or Cadence Sensor",
+                                tint = Color(0xFFD96B08)
+                            )
+                            Column {
+                                Text(
+                                    text = bleState.connectedAuxName ?: "Power / Cadence Sensor",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = InkNavy
+                                )
+                                Text(
+                                    text = "${bleState.telemetry.powerWatts} W • ${bleState.telemetry.cadenceRpm} RPM (Slot 3)",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFD96B08)
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onDisconnectAuxSensor,
+                            modifier = Modifier.testTag("ble_disconnect_aux_button")
+                        ) {
+                            Text("Disconnect")
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -259,7 +309,7 @@ fun BleScannerSheet(
                     } else {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Scan Trainers & HRMs")
+                        Text("Scan Sensors")
                     }
                 }
             }
@@ -274,7 +324,7 @@ fun BleScannerSheet(
                         text = if (bleState.isScanning) {
                             "Listening for nearby FTMS trainers (0x1826), Speed/Cadence (0x1816), Power (0x1818), and Heart Rate Monitors (0x180D)..."
                         } else {
-                            "Wake your smart trainer or strap on your BLE Heart Rate Monitor, then tap Scan. You can connect a trainer and an HRM at the same time."
+                            "Wake your smart trainer, power/cadence sensor, or BLE HRM, then tap Scan. Connect up to 3 sensors simultaneously."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -288,9 +338,14 @@ fun BleScannerSheet(
                 ) {
                     items(bleState.discoveredDevices, key = { it.address }) { dev ->
                         val isHrmOnly = dev.supportsHrm && !dev.supportsFtms && !dev.supportsCsc && !dev.supportsCps
+                        val isAuxOnly = (dev.supportsCps || dev.supportsCsc) && !dev.supportsFtms
                         Card(
                             onClick = {
-                                if (isHrmOnly) onSelectHrm(dev) else onSelectTrainer(dev)
+                                when {
+                                    isHrmOnly -> onSelectHrm(dev)
+                                    trainerConnected && isAuxOnly -> onSelectAuxSensor(dev)
+                                    else -> onSelectTrainer(dev)
+                                }
                             },
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -322,6 +377,11 @@ fun BleScannerSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    if (trainerConnected && (dev.supportsCps || dev.supportsCsc) && !isHrmOnly) {
+                                        OutlinedButton(onClick = { onSelectAuxSensor(dev) }) {
+                                            Text("Slot 3", fontSize = 11.sp)
+                                        }
+                                    }
                                     if (dev.supportsHrm && !isHrmOnly) {
                                         OutlinedButton(onClick = { onSelectHrm(dev) }) {
                                             Text("Use HRM", fontSize = 11.sp)

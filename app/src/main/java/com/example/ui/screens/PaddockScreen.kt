@@ -358,7 +358,9 @@ private fun HeroBannerCard(
     onSignOut: () -> Unit
 ) {
     val isConnected = bleState.connectionState == BleConnectionState.CONNECTED
+    val auxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
     val hrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED
+    val anyPrimaryOrAuxConnected = isConnected || auxConnected
     Card(
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(2.dp, InkNavy),
@@ -479,7 +481,7 @@ private fun HeroBannerCard(
 
                         Surface(
                             onClick = onOpenBleSheet,
-                            color = if (isConnected) MintSprint else Color(0xE6FFFFFF),
+                            color = if (anyPrimaryOrAuxConnected) MintSprint else Color(0xE6FFFFFF),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.5.dp, InkNavy),
                             modifier = Modifier
@@ -492,16 +494,17 @@ private fun HeroBannerCard(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
-                                    contentDescription = "Smart trainer and HRM connection",
+                                    imageVector = if (anyPrimaryOrAuxConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
+                                    contentDescription = "Smart trainer, power/cadence, and HRM connection",
                                     tint = InkNavy,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (isConnected) {
-                                        bleState.connectedDeviceName ?: "Trainer Ready"
-                                    } else {
-                                        "Sensors"
+                                    text = when {
+                                        isConnected && auxConnected -> "2+ Sensors"
+                                        isConnected -> bleState.connectedDeviceName ?: "Trainer Ready"
+                                        auxConnected -> bleState.connectedAuxName ?: "Sensor Ready"
+                                        else -> "Sensors"
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = InkNavy,

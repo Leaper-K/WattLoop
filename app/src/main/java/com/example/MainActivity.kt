@@ -474,8 +474,12 @@ fun WattLoopApp(
             onSelectHrm = { dev ->
                 viewModel.connectHrm(dev)
             },
+            onSelectAuxSensor = { dev ->
+                viewModel.connectAuxSensor(dev)
+            },
             onDisconnectTrainer = viewModel::disconnectTrainer,
-            onDisconnectHrm = viewModel::disconnectHrm
+            onDisconnectHrm = viewModel::disconnectHrm,
+            onDisconnectAuxSensor = viewModel::disconnectAuxSensor
         )
     }
 
