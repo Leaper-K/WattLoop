@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,8 @@ import com.example.ui.screens.LeaguesScreen
 import com.example.ui.screens.PaddockScreen
 import com.example.ui.screens.RaceScreen
 import com.example.ui.screens.RampTestScreen
+import com.example.ui.screens.TrainingHubScreen
+import com.example.ui.screens.TrainingSessionScreen
 import com.example.ui.theme.WattLoopTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -196,6 +199,11 @@ fun WattLoopApp(
     val stravaUploadedForRace by viewModel.stravaUploadedForRace.collectAsStateWithLifecycle()
     val stravaUploadFeedback by viewModel.stravaUploadFeedback.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val customWorkouts by viewModel.customWorkouts.collectAsStateWithLifecycle()
+    val trainingState by viewModel.trainingState.collectAsStateWithLifecycle()
+    val isGeneratingAiWorkout by viewModel.isGeneratingAiWorkout.collectAsStateWithLifecycle()
+    val aiBuilderMessage by viewModel.aiBuilderMessage.collectAsStateWithLifecycle()
+    val pendingDraftWorkout by viewModel.pendingDraftWorkout.collectAsStateWithLifecycle()
     val incomingStravaCode by stravaOAuthCodeFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(incomingStravaCode) {
@@ -365,6 +373,22 @@ fun WattLoopApp(
                                         )
                                     }
 
+                                    PaddockTab.TRAIN -> {
+                                        TrainingHubScreen(
+                                            ftpWatts = riderProfile.ftpWatts,
+                                            customWorkouts = customWorkouts,
+                                            isGeneratingAiWorkout = isGeneratingAiWorkout,
+                                            aiBuilderMessage = aiBuilderMessage,
+                                            pendingDraftWorkout = pendingDraftWorkout,
+                                            onGenerateAiWorkout = viewModel::generateAiWorkout,
+                                            onConsumeDraftWorkout = viewModel::consumeDraftWorkout,
+                                            onSaveCustomWorkout = viewModel::saveCustomWorkout,
+                                            onDeleteCustomWorkout = viewModel::deleteCustomWorkout,
+                                            onStartWorkout = viewModel::startStructuredWorkout,
+                                            onStartRampTest = viewModel::startRampTest
+                                        )
+                                    }
+
                                     PaddockTab.LEAGUES -> {
                                         LeaguesScreen(
                                             leaguesState = leaguesState,
@@ -440,6 +464,7 @@ fun WattLoopApp(
                     },
                     onSharePoster = { viewModel.shareRacePoster(context) },
                     onUploadToStrava = { viewModel.uploadCurrentRaceToStrava(context) },
+                    onFinishFreeRide = viewModel::finishFreeRide,
                     onRestartRace = viewModel::startRace,
                     onExitToPaddock = viewModel::exitToPaddock
                 )
@@ -454,6 +479,30 @@ fun WattLoopApp(
                     onFinishNow = viewModel::finishRampTestNow,
                     onSaveFtpAndExit = viewModel::saveRampTestFtpAndExit,
                     onDiscardAndExit = viewModel::exitRampTest
+                )
+            }
+
+            AppScreen.TRAINING_SESSION -> {
+                TrainingSessionScreen(
+                    state = trainingState,
+                    bleState = bleState,
+                    manualInput = manualInput,
+                    isStravaConnected = stravaState.isConnected,
+                    isStravaUploading = isStravaUploading,
+                    isStravaUploaded = stravaUploadedForRace,
+                    stravaUploadFeedback = stravaUploadFeedback,
+                    onManualEffortChange = viewModel::setManualEffortWatts,
+                    onAdjustBias = viewModel::adjustTrainingBias,
+                    onToggleErg = viewModel::toggleTrainingErg,
+                    onSkipBlock = viewModel::skipTrainingBlock,
+                    onTogglePause = viewModel::toggleTrainingPause,
+                    onFinishEarly = viewModel::finishTrainingEarly,
+                    onOpenBleSheet = {
+                        viewModel.refreshBleStatus()
+                        showBleSheet = true
+                    },
+                    onUploadToStrava = { viewModel.uploadTrainingSessionToStrava(context) },
+                    onExit = viewModel::exitTrainingSession
                 )
             }
         }
@@ -505,6 +554,7 @@ fun WattLoopApp(
 private fun TabIcon(tab: PaddockTab) {
     val icon = when (tab) {
         PaddockTab.RACE -> Icons.Rounded.DirectionsBike
+        PaddockTab.TRAIN -> Icons.Rounded.FitnessCenter
         PaddockTab.LEAGUES -> Icons.Rounded.EmojiEvents
         PaddockTab.GROUP -> Icons.Rounded.Groups
     }

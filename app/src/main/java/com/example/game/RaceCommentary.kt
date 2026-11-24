@@ -23,6 +23,24 @@ object RaceCommentary {
         val ftpRatio = if (playerFtpWatts > 0) avgW.toFloat() / playerFtpWatts else 1.0f
         val isTimeTrial = snapshot.raceMode == RaceMode.TIME_TRIAL_20KM
 
+        if (snapshot.raceMode.isFreeRide) {
+            val distKm = snapshot.player.distanceMeters / 1000f
+            return when {
+                distKm >= 20f -> SarcasticResultComment(
+                    headline = "Open-Road Odyssey",
+                    quip = "Cruised %.1f km on ${lap.displayName} at ${avgW}W with zero bots forcing your hand. Pure aerobic zen.".format(distKm)
+                )
+                ftpRatio >= 0.88f -> SarcasticResultComment(
+                    headline = "\"Easy\" Free Ride, Apparently",
+                    quip = "Called it a Free Ride and still averaged ${avgW}W (${(ftpRatio * 100f).roundToInt()}% FTP). Your recovery day has trust issues."
+                )
+                else -> SarcasticResultComment(
+                    headline = "Scenic Loop Complete",
+                    quip = "Logged %.1f km on ${lap.displayName} at ${avgW}W. No sprint primes, no KOM drama — just honest indoor miles.".format(distKm)
+                )
+            }
+        }
+
         if (isTimeTrial) {
             return when {
                 rank == 1 && ftpRatio >= 1.08f -> SarcasticResultComment(

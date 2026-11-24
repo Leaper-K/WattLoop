@@ -336,10 +336,12 @@ fun PaddockScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (selectedRaceMode == RaceMode.TIME_TRIAL_20KM) {
-                            "START 20KM TIME TRIAL"
-                        } else {
-                            "START 5KM RACE"
+                        text = when (selectedRaceMode) {
+                            RaceMode.TIME_TRIAL_20KM -> "START 20KM TIME TRIAL"
+                            RaceMode.POINTS_RACE_5LAPS -> "START 25KM POINTS RACE"
+                            RaceMode.KOM_CHALLENGE -> "START KOM CHALLENGE"
+                            RaceMode.FREE_RIDE -> "START FREE RIDE"
+                            RaceMode.CIRCUIT_5KM -> "START 5KM RACE"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
@@ -409,7 +411,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v1.7",
+                            text = "CLOUD & LEAGUE v1.8",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -757,6 +759,7 @@ private fun RaceModeSelectorCard(
                             RaceMode.POINTS_RACE_5LAPS -> "25 km • Z2 + 1 km Sprints"
                             RaceMode.KOM_CHALLENGE -> "1 Lap • 3 Mountain Summits"
                             RaceMode.TIME_TRIAL_20KM -> "4 Laps • ${playerFtpWatts}W Ghost"
+                            RaceMode.FREE_RIDE -> "Open Loop • Ride Anytime"
                         }
                         Surface(
                             onClick = { onSelectRaceMode(mode) },

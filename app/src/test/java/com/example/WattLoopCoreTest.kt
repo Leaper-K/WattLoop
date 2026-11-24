@@ -582,4 +582,76 @@ class WattLoopCoreTest {
         val afterRunaway = komSnap.riders.first { it.id == runawayBot.id }
         assertTrue("Runaway KOM bot energyBank should remain in valid 0..1 range", afterRunaway.energyBank in 0f..1f)
     }
+
+    @Test
+    fun freeRide_loopsIndefinitelyUntilManualFinish() {
+        val flat = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        var snap = RaceEngine.createInitialRace(
+            circuit = flat,
+            raceMode = RaceMode.FREE_RIDE,
+            playerProfile = RiderProfile(nickname = "Kev", ftpWatts = 240)
+        ).copy(isRunning = true)
+
+        assertEquals(2, snap.riders.size)
+        assertTrue(snap.raceMode.isFreeRide)
+
+        // Move past 5 km (Lap 2) and ensure it does not auto-finish
+        snap = snap.copy(riders = snap.riders.map { it.copy(distanceMeters = 6200f, speedMps = 9f) }, elapsedMs = 600_000L)
+        snap = RaceEngine.step(snap, dtSeconds = 0.05f, playerPowerWatts = 190, playerCadenceRpm = 88)
+        assertTrue("Free Ride must stay running past 5 km", !snap.isFinished)
+        assertEquals(2, snap.currentLap)
+
+        // Manual End Ride finishes cleanly
+        val finished = RaceEngine.finishFreeRide(snap)
+        assertTrue(finished.isFinished)
+        assertTrue(finished.player.finished)
+        assertTrue((finished.player.finishTimeMs ?: 0L) >= 600_000L)
+    }
+
+    @Test
+    fun trainingEngine_ergRampBiasSkipAndCompletion() {
+        val workout = com.example.training.StructuredWorkout(
+            title = "Test ERG",
+            category = "Test",
+            description = "Unit test workout",
+            blocks = listOf(
+                com.example.training.WorkoutBlock(label = "Ramp", durationSec = 4, startPercentFtp = 50, endPercentFtp = 100),
+                com.example.training.WorkoutBlock(label = "Work", durationSec = 2, startPercentFtp = 100, endPercentFtp = 100)
+            )
+        )
+        var session = com.example.training.TrainingEngine.createSession(workout, ftpWatts = 200)
+        assertEquals(100, session.targetWatts) // 50% of 200W
+
+        // Tick 2 seconds into 4s ramp -> ~75% FTP = 150W
+        session = com.example.training.TrainingEngine.tickOneSecond(session, 145, 88, 130)
+        session = com.example.training.TrainingEngine.tickOneSecond(session, 150, 88, 135)
+        assertEquals(150, session.targetWatts)
+        assertTrue(session.distanceMeters > 0f)
+
+        // Apply +10% bias -> 165W
+        session = com.example.training.TrainingEngine.adjustBias(session, 10)
+        assertEquals(110, session.ergBiasPercent)
+        assertEquals(165, session.targetWatts)
+
+        // Skip to block 2 (100% * 110% = 220W)
+        session = com.example.training.TrainingEngine.skipBlock(session)
+        assertEquals(1, session.currentBlockIndex)
+        assertEquals(220, session.targetWatts)
+
+        // Tick remaining 2 seconds -> completes cleanly
+        session = com.example.training.TrainingEngine.tickOneSecond(session, 220, 92, 160)
+        session = com.example.training.TrainingEngine.tickOneSecond(session, 220, 92, 164)
+        assertTrue(session.isFinished)
+        assertEquals(164, session.maxHrBpm)
+    }
+
+    @Test
+    fun aiWorkoutFallback_parsesPromptIntoStructuredBlocks() {
+        val built = com.example.training.AiWorkoutGenerator.buildDeterministicFallback("45 min VO2 Max 5x3 min climbs")
+        assertEquals("VO2 Max", built.category)
+        assertTrue("Should include warmup, 5 work + 4 rest, and cooldown (>=11 blocks)", built.blocks.size >= 11)
+        assertTrue(built.blocks.any { it.type == com.example.training.BlockType.WARMUP })
+        assertTrue(built.blocks.any { it.type == com.example.training.BlockType.INTERVAL_WORK && it.startPercentFtp >= 110 })
+        assertTrue(built.blocks.any { it.type == com.example.training.BlockType.COOLDOWN })
+    }
 }

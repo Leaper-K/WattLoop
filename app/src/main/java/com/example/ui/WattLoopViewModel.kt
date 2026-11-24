@@ -35,6 +35,11 @@ import com.example.strava.StravaConnectionState
 import com.example.strava.StravaManager
 import com.example.strava.TcxWorkoutBuilder
 import com.example.strava.WorkoutTrackpoint
+import com.example.training.AiWorkoutGenerator
+import com.example.training.StructuredWorkout
+import com.example.training.TrainingEngine
+import com.example.training.TrainingSessionState
+import com.example.training.WorkoutStore
 import com.example.BuildConfig
 import com.example.update.AppUpdateChecker
 import com.example.update.AvailableAppUpdate
@@ -62,11 +67,13 @@ import kotlin.random.Random
 enum class AppScreen {
     PADDOCK,
     RACE,
-    RAMP_TEST
+    RAMP_TEST,
+    TRAINING_SESSION
 }
 
 enum class PaddockTab(val label: String) {
     RACE("Solo & Laps"),
+    TRAIN("Train"),
     LEAGUES("Leagues"),
     GROUP("Group (5)")
 }
@@ -97,6 +104,14 @@ class WattLoopViewModel(
         WattLoopDatabase.getInstance(application.applicationContext).raceRecordDao()
     )
     private val profileStore = RiderProfileStore(application.applicationContext)
+    private val workoutStore = WorkoutStore(application.applicationContext)
+
+    val customWorkouts: StateFlow<List<StructuredWorkout>> = workoutStore.customWorkoutsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
 
     val bleState: StateFlow<BleUiState> = bleManager.uiState
     val isVoiceMuted: StateFlow<Boolean> = voiceManager.isMuted
@@ -247,6 +262,23 @@ class WattLoopViewModel(
 
     private val _rampTestState = MutableStateFlow(RampTestState())
     val rampTestState: StateFlow<RampTestState> = _rampTestState.asStateFlow()
+
+    private val _trainingState = MutableStateFlow(TrainingSessionState())
+    val trainingState: StateFlow<TrainingSessionState> = _trainingState.asStateFlow()
+
+    private val _isGeneratingAiWorkout = MutableStateFlow(false)
+    val isGeneratingAiWorkout: StateFlow<Boolean> = _isGeneratingAiWorkout.asStateFlow()
+
+    private val _aiBuilderMessage = MutableStateFlow<String?>(null)
+    val aiBuilderMessage: StateFlow<String?> = _aiBuilderMessage.asStateFlow()
+
+    private val _pendingDraftWorkout = MutableStateFlow<StructuredWorkout?>(null)
+    val pendingDraftWorkout: StateFlow<StructuredWorkout?> = _pendingDraftWorkout.asStateFlow()
+
+    private var trainingLoopJob: Job? = null
+    private var trainingStartEpochMs = 0L
+    private val trainingTrackpoints = mutableListOf<WorkoutTrackpoint>()
+    private var pendingTrainingStravaUploadAfterAuth = false
 
     private val _manualInput = MutableStateFlow(ManualPedalInput())
     val manualInput: StateFlow<ManualPedalInput> = _manualInput.asStateFlow()
@@ -545,9 +577,13 @@ class WattLoopViewModel(
                 if (pendingStravaUploadAfterAuth && _raceSnapshot.value.isFinished) {
                     pendingStravaUploadAfterAuth = false
                     uploadCurrentRaceToStravaInternal()
+                } else if (pendingTrainingStravaUploadAfterAuth && _trainingState.value.isFinished) {
+                    pendingTrainingStravaUploadAfterAuth = false
+                    uploadTrainingSessionToStravaInternal()
                 }
             }.onFailure { err ->
                 pendingStravaUploadAfterAuth = false
+                pendingTrainingStravaUploadAfterAuth = false
                 _statusMessage.value = err.message ?: "Strava authorization failed."
             }
         }
@@ -588,7 +624,7 @@ class WattLoopViewModel(
                 "📊 P${snap.playerRank}/${snap.riders.size}$modeExtra • ${snap.avgPlayerWatts}W avg • " +
                     "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max$hrExtra"
             )
-            append("Recorded on WattLoop v1.7")
+            append("Recorded on WattLoop v1.8")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
@@ -1206,6 +1242,266 @@ class WattLoopViewModel(
         }
     }
 
+    fun finishFreeRide() {
+        val snap = _raceSnapshot.value
+        if (!snap.raceMode.isFreeRide || snap.isFinished) return
+        raceLoopJob?.cancel()
+        soundtrackEngine.stop()
+        steeringManager.stop()
+        bleManager.updateSimulatedIncline(0f, forceSend = true)
+        val finished = RaceEngine.finishFreeRide(snap)
+        _raceSnapshot.value = finished
+        if (!recordSavedForCurrentRace) {
+            recordSavedForCurrentRace = true
+            val usedBle = bleState.value.connectionState == BleConnectionState.CONNECTED ||
+                bleState.value.auxConnectionState == BleConnectionState.CONNECTED
+            saveRaceRecord(finished, usedBle = usedBle)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Structured ERG Training & AI Workout Builder
+    // -------------------------------------------------------------------------
+
+    fun generateAiWorkout(prompt: String) {
+        if (prompt.isBlank() || _isGeneratingAiWorkout.value) return
+        viewModelScope.launch {
+            _isGeneratingAiWorkout.value = true
+            _aiBuilderMessage.value = null
+            val res = AiWorkoutGenerator.generateFromPrompt(prompt, riderProfile.value.ftpWatts)
+            _isGeneratingAiWorkout.value = false
+            _aiBuilderMessage.value = res.note
+            _pendingDraftWorkout.value = res.workout
+        }
+    }
+
+    fun consumeDraftWorkout() {
+        _pendingDraftWorkout.value = null
+    }
+
+    fun saveCustomWorkout(workout: StructuredWorkout) {
+        viewModelScope.launch {
+            workoutStore.saveWorkout(workout)
+            _statusMessage.value = "Saved \"${workout.title}\""
+        }
+    }
+
+    fun deleteCustomWorkout(workoutId: String) {
+        viewModelScope.launch {
+            workoutStore.deleteWorkout(workoutId)
+            _statusMessage.value = "Deleted custom workout."
+        }
+    }
+
+    fun startStructuredWorkout(workout: StructuredWorkout) {
+        raceLoopJob?.cancel()
+        rampLoopJob?.cancel()
+        trainingLoopJob?.cancel()
+        soundtrackEngine.stop()
+        steeringManager.stop()
+
+        val initial = TrainingEngine.createSession(workout, riderProfile.value.ftpWatts)
+        _trainingState.value = initial
+        _currentScreen.value = AppScreen.TRAINING_SESSION
+        trainingStartEpochMs = System.currentTimeMillis()
+        trainingTrackpoints.clear()
+        _stravaUploadedForRace.value = false
+        _stravaUploadFeedback.value = null
+        pendingTrainingStravaUploadAfterAuth = false
+
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            bleManager.setTargetPowerWatts(initial.targetWatts)
+        }
+
+        trainingLoopJob = viewModelScope.launch {
+            var lastSentTargetW = initial.targetWatts
+            var lastSentErg = initial.isErgEnabled
+            while (isActive) {
+                delay(1000L)
+                val current = _trainingState.value
+                if (!current.isRunning || current.isPaused || current.isFinished) continue
+
+                val ble = bleState.value
+                val isTrainerConnected = ble.connectionState == BleConnectionState.CONNECTED
+                val isPowerConnected = isTrainerConnected || ble.auxConnectionState == BleConnectionState.CONNECTED
+                val nowMs = System.currentTimeMillis()
+                val manual = _manualInput.value
+
+                val measuredWatts = if (isPowerConnected && nowMs - ble.telemetry.lastPacketMillis < 6_000L) {
+                    ble.telemetry.powerWatts
+                } else if (isPowerConnected) {
+                    0
+                } else {
+                    manual.targetPowerWatts
+                }
+
+                val measuredCadence = if (isPowerConnected && nowMs - ble.telemetry.lastPacketMillis < 6_000L) {
+                    ble.telemetry.cadenceRpm
+                } else if (isPowerConnected) {
+                    0
+                } else {
+                    manual.cadenceRpm
+                }
+
+                val measuredHr = if (
+                    (ble.hrmConnectionState == BleConnectionState.CONNECTED || isTrainerConnected) &&
+                    nowMs - ble.telemetry.lastHrmPacketMillis < 6_000L
+                ) {
+                    ble.telemetry.heartRateBpm
+                } else {
+                    0
+                }
+
+                val next = TrainingEngine.tickOneSecond(
+                    state = current,
+                    measuredWatts = measuredWatts,
+                    measuredCadence = measuredCadence,
+                    measuredHrBpm = measuredHr
+                )
+                _trainingState.value = next
+
+                trainingTrackpoints.add(
+                    WorkoutTrackpoint(
+                        timestampMillis = nowMs,
+                        distanceMeters = next.distanceMeters,
+                        altitudeMeters = 0f,
+                        speedMps = next.speedKmh / 3.6f,
+                        watts = next.liveWatts,
+                        cadenceRpm = next.liveCadenceRpm,
+                        heartRateBpm = next.liveHrBpm
+                    )
+                )
+
+                if (isTrainerConnected && next.isRunning) {
+                    if (next.isErgEnabled && (next.targetWatts != lastSentTargetW || !lastSentErg)) {
+                        bleManager.setTargetPowerWatts(next.targetWatts)
+                        lastSentTargetW = next.targetWatts
+                        lastSentErg = true
+                    } else if (!next.isErgEnabled && lastSentErg) {
+                        bleManager.updateSimulatedIncline(0f, forceSend = true)
+                        lastSentErg = false
+                    }
+                }
+
+                if (next.isFinished) {
+                    if (isTrainerConnected) {
+                        bleManager.updateSimulatedIncline(0f, forceSend = true)
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    fun adjustTrainingBias(deltaPercent: Int) {
+        val next = TrainingEngine.adjustBias(_trainingState.value, deltaPercent)
+        _trainingState.value = next
+        if (next.isErgEnabled && bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            bleManager.setTargetPowerWatts(next.targetWatts)
+        }
+    }
+
+    fun toggleTrainingErg() {
+        val next = TrainingEngine.toggleErg(_trainingState.value)
+        _trainingState.value = next
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            if (next.isErgEnabled) {
+                bleManager.setTargetPowerWatts(next.targetWatts)
+            } else {
+                bleManager.updateSimulatedIncline(0f, forceSend = true)
+            }
+        }
+    }
+
+    fun skipTrainingBlock() {
+        val next = TrainingEngine.skipBlock(_trainingState.value)
+        _trainingState.value = next
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            if (next.isFinished || !next.isErgEnabled) {
+                bleManager.updateSimulatedIncline(0f, forceSend = true)
+            } else {
+                bleManager.setTargetPowerWatts(next.targetWatts)
+            }
+        }
+    }
+
+    fun toggleTrainingPause() {
+        _trainingState.update { TrainingEngine.togglePause(it) }
+    }
+
+    fun finishTrainingEarly() {
+        trainingLoopJob?.cancel()
+        _trainingState.update { TrainingEngine.finish(it) }
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            bleManager.updateSimulatedIncline(0f, forceSend = true)
+        }
+    }
+
+    fun exitTrainingSession() {
+        trainingLoopJob?.cancel()
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            bleManager.updateSimulatedIncline(0f, forceSend = true)
+        }
+        _currentScreen.value = AppScreen.PADDOCK
+    }
+
+    fun uploadTrainingSessionToStrava(context: Context) {
+        if (_isStravaUploading.value || _stravaUploadedForRace.value) return
+        if (!stravaState.value.isConnected) {
+            pendingTrainingStravaUploadAfterAuth = true
+            connectStrava(context)
+            return
+        }
+        viewModelScope.launch {
+            uploadTrainingSessionToStravaInternal()
+        }
+    }
+
+    private suspend fun uploadTrainingSessionToStravaInternal() {
+        val session = _trainingState.value
+        _isStravaUploading.value = true
+        _stravaUploadFeedback.value = null
+
+        val durationMs = (session.elapsedSeconds * 1000L).coerceAtLeast(1000L)
+        val startMs = if (trainingStartEpochMs > 0L) trainingStartEpochMs else (System.currentTimeMillis() - durationMs)
+        val title = "WattLoop ERG: ${session.workout.title}"
+        val hrExtra = if (session.avgHrBpm > 0) " • ${session.avgHrBpm} bpm avg" else ""
+        val desc = buildString {
+            appendLine("⚡ Structured ERG Workout — ${session.workout.category}")
+            if (session.workout.description.isNotBlank()) {
+                appendLine(session.workout.description)
+            }
+            appendLine()
+            appendLine("📊 ${session.avgWatts}W avg • ${session.avgCadenceRpm} RPM • ${"%.2f".format(session.distanceMeters / 1000f)} km$hrExtra")
+            append("Recorded on WattLoop v1.8")
+        }
+
+        val tcxXml = TcxWorkoutBuilder.buildTcxXml(
+            workoutName = title,
+            startTimeMillis = startMs,
+            durationMs = durationMs,
+            totalDistanceMeters = session.distanceMeters,
+            avgWatts = session.avgWatts,
+            trackpoints = trainingTrackpoints.toList()
+        )
+
+        val result = stravaManager.uploadTcxWorkout(
+            tcxXml = tcxXml,
+            title = title,
+            description = desc
+        )
+        _isStravaUploading.value = false
+        result.onSuccess { msg ->
+            _stravaUploadedForRace.value = true
+            _stravaUploadFeedback.value = msg
+            _statusMessage.value = msg
+        }.onFailure { err ->
+            val msg = err.message ?: "Strava upload failed."
+            _stravaUploadFeedback.value = msg
+            _statusMessage.value = msg
+        }
+    }
+
     fun exitToPaddock() {
         raceLoopJob?.cancel()
         voiceManager.stopVoiceChat()
@@ -1225,6 +1521,7 @@ class WattLoopViewModel(
     fun prepareForSignOut() {
         raceLoopJob?.cancel()
         rampLoopJob?.cancel()
+        trainingLoopJob?.cancel()
         roomWatcherJob?.cancel()
         voiceManager.stopVoiceChat()
         soundtrackEngine.stop()
@@ -1236,6 +1533,7 @@ class WattLoopViewModel(
         super.onCleared()
         raceLoopJob?.cancel()
         rampLoopJob?.cancel()
+        trainingLoopJob?.cancel()
         roomWatcherJob?.cancel()
         voiceManager.stopVoiceChat()
         soundtrackEngine.stop()

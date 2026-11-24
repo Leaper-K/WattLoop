@@ -22,12 +22,14 @@ enum class RaceMode(
     val targetDistanceMeters: Float,
     val totalLaps: Int,
     val isPointsRace: Boolean = false,
-    val isKomChallenge: Boolean = false
+    val isKomChallenge: Boolean = false,
+    val isFreeRide: Boolean = false
 ) {
     CIRCUIT_5KM("5 km Scratch Race", "5 KM", 5000f, 1),
     POINTS_RACE_5LAPS("5 Lap Points Race", "POINTS", 25000f, 5, isPointsRace = true),
     KOM_CHALLENGE("KOM Mountain Challenge", "KOM", 5000f, 1, isKomChallenge = true),
-    TIME_TRIAL_20KM("20 km Time Trial", "20 KM TT", 20000f, 4)
+    TIME_TRIAL_20KM("20 km Time Trial", "20 KM TT", 20000f, 4),
+    FREE_RIDE("Free Ride (Open Loop)", "FREE RIDE", 999_000f, 999, isFreeRide = true)
 }
 
 data class RiderState(
@@ -164,6 +166,27 @@ object RaceEngine {
                     targetLateralOffset = 1.8f,
                     baseFtpWatts = playerFtp,
                     climbBias = 1.02f,
+                    sprintBias = 1.0f,
+                    phaseSeed = 0f
+                )
+            )
+        } else if (raceMode.isFreeRide) {
+            val z2Watts = (playerFtp * 0.68f).coerceIn(75f, 320f)
+            listOf(
+                playerRider,
+                RiderState(
+                    id = 1,
+                    name = "Z2 Pace Bot (${z2Watts.toInt()}W)",
+                    shortCode = "PAC",
+                    isPlayer = false,
+                    isGhost = true,
+                    jerseyColor = MintSprint,
+                    helmetColor = Color.White,
+                    distanceMeters = 4f,
+                    lateralOffsetMeters = 1.8f,
+                    targetLateralOffset = 1.8f,
+                    baseFtpWatts = z2Watts,
+                    climbBias = 1.0f,
                     sprintBias = 1.0f,
                     phaseSeed = 0f
                 )
@@ -570,7 +593,7 @@ object RaceEngine {
                 }
 
                 val nextDist = rider.distanceMeters + nextSpeedMps * dt
-                val didFinish = nextDist >= targetDist
+                val didFinish = !snapshot.raceMode.isFreeRide && nextDist >= targetDist
                 val clampedDist = if (didFinish) targetDist else nextDist
 
                 // Points Race intermediate sprint prime checkpoints + 1 km Sprint Zone callout
@@ -799,6 +822,21 @@ object RaceEngine {
                 gapSecondsToLeader = gapSec
             )
         }
+    }
+
+    fun finishFreeRide(snapshot: RaceSnapshot): RaceSnapshot {
+        val elapsed = snapshot.elapsedMs.coerceAtLeast(1000L)
+        val updatedRiders = snapshot.riders.map { r ->
+            if (r.isPlayer) r.copy(finished = true, finishTimeMs = elapsed) else r
+        }
+        return snapshot.copy(
+            riders = updatedRiders,
+            standings = computeStandings(updatedRiders, snapshot.raceMode),
+            isRunning = false,
+            isPaused = false,
+            isFinished = true,
+            targetDistanceMeters = snapshot.player.distanceMeters.coerceAtLeast(100f)
+        )
     }
 
     fun formatRaceTime(ms: Long): String {

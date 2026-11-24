@@ -124,6 +124,7 @@ fun RaceScreen(
     onOpenBleSheet: () -> Unit,
     onSharePoster: () -> Unit,
     onUploadToStrava: () -> Unit = {},
+    onFinishFreeRide: () -> Unit = {},
     onRestartRace: () -> Unit,
     onExitToPaddock: () -> Unit
 ) {
@@ -191,7 +192,11 @@ fun RaceScreen(
                                         .padding(horizontal = 7.dp, vertical = 3.dp)
                                 ) {
                                     Text(
-                                        text = "${ordinalRank(snapshot.playerRank)}/${snapshot.riders.size}",
+                                        text = if (snapshot.raceMode.isFreeRide) {
+                                            "FREE RIDE"
+                                        } else {
+                                            "${ordinalRank(snapshot.playerRank)}/${snapshot.riders.size}"
+                                        },
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
@@ -200,6 +205,7 @@ fun RaceScreen(
                                 }
 
                                 val pointsOrGapText = when {
+                                    snapshot.raceMode.isFreeRide -> "OPEN LOOP"
                                     snapshot.raceMode.isPointsRace -> "${player.points} PTS"
                                     snapshot.raceMode.isKomChallenge -> "${player.komPoints} KOM"
                                     snapshot.playerRank == 1 -> "LEADER"
@@ -210,6 +216,7 @@ fun RaceScreen(
                                     }
                                 }
                                 val pointsColor = when {
+                                    snapshot.raceMode.isFreeRide -> MintSprint
                                     snapshot.raceMode.isPointsRace -> MintSprint
                                     snapshot.raceMode.isKomChallenge -> CoralClimb
                                     snapshot.playerRank == 1 -> VoltLime
@@ -231,7 +238,27 @@ fun RaceScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.testTag("rhs_lap_pill")
                             ) {
-                                if (snapshot.totalLaps > 1) {
+                                if (snapshot.raceMode.isFreeRide) {
+                                    Text(
+                                        text = "LAP ${snapshot.currentLap}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "•",
+                                        fontSize = 10.sp,
+                                        color = Color(0x66FFFFFF)
+                                    )
+                                    Text(
+                                        text = "%.2f KM".format(player.distanceMeters / 1000f),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = MintSprint
+                                    )
+                                } else if (snapshot.totalLaps > 1) {
                                     Text(
                                         text = "LAP ${snapshot.currentLap}/${snapshot.totalLaps}",
                                         fontFamily = JetBrainsMonoFontFamily,
@@ -416,7 +443,9 @@ fun RaceScreen(
         if (snapshot.isPaused && !snapshot.isFinished) {
             PauseOverlay(
                 raceModeLabel = snapshot.raceMode.shortLabel,
+                isFreeRide = snapshot.raceMode.isFreeRide,
                 onResume = onTogglePause,
+                onFinishFreeRide = onFinishFreeRide,
                 onRestart = onRestartRace,
                 onExit = onExitToPaddock
             )
@@ -1188,7 +1217,9 @@ private fun ManualPedalStrip(
 @Composable
 private fun PauseOverlay(
     raceModeLabel: String,
+    isFreeRide: Boolean = false,
     onResume: () -> Unit,
+    onFinishFreeRide: () -> Unit = {},
     onRestart: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -1212,7 +1243,10 @@ private fun PauseOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Race Paused", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    if (isFreeRide) "Free Ride Paused" else "Race Paused",
+                    style = MaterialTheme.typography.headlineMedium
+                )
                 Button(
                     onClick = onResume,
                     colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = InkNavy),
@@ -1222,6 +1256,21 @@ private fun PauseOverlay(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("Resume")
+                }
+                if (isFreeRide) {
+                    Button(
+                        onClick = onFinishFreeRide,
+                        colors = ButtonDefaults.buttonColors(containerColor = MintSprint, contentColor = InkNavy),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("finish_free_ride_button")
+                    ) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("End & Save Ride (Strava)", fontWeight = FontWeight.Bold)
+                    }
                 }
                 OutlinedButton(
                     onClick = onRestart,
