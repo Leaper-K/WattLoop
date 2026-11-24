@@ -61,7 +61,8 @@ data class RiderState(
     val baseFtpWatts: Float = 220f,
     val climbBias: Float = 1.0f,
     val sprintBias: Float = 1.0f,
-    val phaseSeed: Float = 0f
+    val phaseSeed: Float = 0f,
+    val energyBank: Float = 1.0f
 ) {
     val speedKmh: Float get() = speedMps * 3.6f
 }
@@ -90,6 +91,7 @@ data class RaceSnapshot(
     val bannerExpiresMs: Long = 0L,
     val lapSprintPlacements: Map<Int, List<Int>> = emptyMap(),
     val summitPlacements: Map<Int, List<Int>> = emptyMap(),
+    val announcedSprintZoneLaps: Set<Int> = emptySet(),
     val riders: List<RiderState>,
     val standings: List<RaceStanding>,
     val elapsedMs: Long = 0L,
@@ -405,6 +407,8 @@ object RaceEngine {
 
         val mutableLapSprints = snapshot.lapSprintPlacements.mapValues { it.value.toMutableList() }.toMutableMap()
         val mutableSummitPlacements = snapshot.summitPlacements.mapValues { it.value.toMutableList() }.toMutableMap()
+        val mutableAnnouncedSprintLaps = snapshot.announcedSprintZoneLaps.toMutableSet()
+        val playerBefore = snapshot.player
 
         val updatedRiders = snapshot.riders.map { rider ->
             if (rider.finished) {
@@ -429,6 +433,7 @@ object RaceEngine {
 
                 val targetWatts: Int
                 val targetCadence: Int
+                var nextEnergyBank = rider.energyBank
 
                 if (rider.isPlayer) {
                     targetWatts = playerPowerWatts.coerceIn(0, 1500)
@@ -447,16 +452,84 @@ object RaceEngine {
                     val timeSec = newElapsedMs / 1000f
                     val surgeWave = sin(timeSec * 0.28f + rider.phaseSeed) * 0.09f +
                         cos(timeSec * 0.13f + rider.phaseSeed * 1.7f) * 0.07f
-                    val gradeFactor = when {
-                        trackSample.gradePercent > 2.5f -> rider.climbBias
-                        trackSample.gradePercent < -2.0f -> 0.86f
-                        else -> rider.sprintBias
-                    }
-                    val finishKick = if (rider.distanceMeters > targetDist - 550f) 1.12f else 1.0f
+                    val gapAheadOfPlayer = rider.distanceMeters - playerBefore.distanceMeters
                     val draftSave = if (drafting) 0.93f else 1.0f
-                    targetWatts = (rider.baseFtpWatts * (1f + surgeWave) * gradeFactor * finishKick * draftSave)
-                        .toInt()
-                        .coerceIn(75, 650)
+
+                    if (snapshot.raceMode.isPointsRace) {
+                        // 25 km Points Race (5 x 5 km laps):
+                        // First 4 km = Zone 2 recovery & peloton regroup; Final 1 km = full-gas Sprint!
+                        val lapLen = circuit.totalLengthMeters
+                        val lapDist = rider.distanceMeters % lapLen
+                        val inSprintZone = lapDist >= (lapLen - 1000f)
+
+                        if (!inSprintZone) {
+                            // Zone 2 recovery pace (~68% FTP) with elastic peloton regrouping around player
+                            val z2Base = playerBefore.baseFtpWatts * 0.68f
+                            val regroupFactor = when {
+                                gapAheadOfPlayer > 14f -> (1f - (gapAheadOfPlayer - 14f) / 65f).coerceIn(0.45f, 0.90f)
+                                gapAheadOfPlayer < -18f -> (1f + (-gapAheadOfPlayer - 18f) / 70f).coerceIn(1.06f, 1.38f)
+                                else -> 1.0f + surgeWave * 0.25f
+                            }
+                            targetWatts = (z2Base * regroupFactor * draftSave).toInt().coerceIn(65, 360)
+                            nextEnergyBank = (rider.energyBank + dt * 0.065f).coerceIn(0f, 1f)
+                        } else {
+                            // Final 1 km sprint battle! Energy bank rewards pacing & prevents infinite attacks
+                            val energyFactor = if (rider.energyBank < 0.30f) {
+                                0.84f + rider.energyBank * 0.5f
+                            } else {
+                                1.12f
+                            }
+                            val finalLapBonus = if (rider.distanceMeters > targetDist - 1000f) 1.06f else 1.0f
+                            targetWatts = (rider.baseFtpWatts * (1.04f + surgeWave) * rider.sprintBias * energyFactor * finalLapBonus * draftSave)
+                                .toInt()
+                                .coerceIn(95, 720)
+                            if (targetWatts > rider.baseFtpWatts * 1.02f) {
+                                nextEnergyBank = (rider.energyBank - dt * 0.028f).coerceIn(0f, 1f)
+                            }
+                        }
+                    } else if (snapshot.raceMode.isKomChallenge) {
+                        // KOM Mountain Challenge: Bot Energy Bank + Post-Peak Elastic Band Regroup
+                        val onClimb = trackSample.gradePercent >= 2.0f
+                        val energyFactor = if (rider.energyBank < 0.32f) {
+                            0.78f + rider.energyBank * 0.65f
+                        } else {
+                            1.0f
+                        }
+                        val elasticFactor = if (!onClimb && trackSample.gradePercent < 1.5f) {
+                            // Descent / valley elastic band so pack regroups after each peak
+                            when {
+                                gapAheadOfPlayer > 25f -> (1f - (gapAheadOfPlayer - 25f) / 115f).coerceIn(0.55f, 0.92f)
+                                gapAheadOfPlayer < -32f -> (1f + (-gapAheadOfPlayer - 32f) / 140f).coerceIn(1.05f, 1.26f)
+                                else -> 0.92f
+                            }
+                        } else {
+                            // Even on climbs, gently rein in runaway leaders if >120m clear
+                            if (gapAheadOfPlayer > 120f) 0.88f else 1.0f
+                        }
+                        val gradeFactor = if (onClimb) rider.climbBias else 0.88f
+                        targetWatts = (rider.baseFtpWatts * (1f + surgeWave) * gradeFactor * energyFactor * elasticFactor * draftSave)
+                            .toInt()
+                            .coerceIn(70, 650)
+
+                        nextEnergyBank = if (onClimb && targetWatts > rider.baseFtpWatts * 1.02f) {
+                            (rider.energyBank - dt * 0.026f * (targetWatts / rider.baseFtpWatts)).coerceIn(0f, 1f)
+                        } else if (!onClimb) {
+                            (rider.energyBank + dt * 0.055f).coerceIn(0f, 1f)
+                        } else {
+                            rider.energyBank
+                        }
+                    } else {
+                        val gradeFactor = when {
+                            trackSample.gradePercent > 2.5f -> rider.climbBias
+                            trackSample.gradePercent < -2.0f -> 0.86f
+                            else -> rider.sprintBias
+                        }
+                        val finishKick = if (rider.distanceMeters > targetDist - 550f) 1.12f else 1.0f
+                        targetWatts = (rider.baseFtpWatts * (1f + surgeWave) * gradeFactor * finishKick * draftSave)
+                            .toInt()
+                            .coerceIn(75, 650)
+                    }
+
                     targetCadence = when {
                         trackSample.gradePercent > 4.5f -> (72 + (targetWatts - 160) / 14).coerceIn(64, 92)
                         trackSample.gradePercent < -2.5f -> (92 + (targetWatts - 140) / 18).coerceIn(82, 108)
@@ -500,10 +573,23 @@ object RaceEngine {
                 val didFinish = nextDist >= targetDist
                 val clampedDist = if (didFinish) targetDist else nextDist
 
-                // Points Race intermediate sprint prime checkpoints
+                // Points Race intermediate sprint prime checkpoints + 1 km Sprint Zone callout
                 var newPoints = rider.points
                 var newLastScoredLap = rider.lastScoredLap
                 if (snapshot.raceMode.isPointsRace) {
+                    if (rider.isPlayer && !didFinish) {
+                        val curLap = ((clampedDist / circuit.totalLengthMeters).toInt() + 1).coerceIn(1, snapshot.totalLaps)
+                        val lapDist = clampedDist % circuit.totalLengthMeters
+                        if (lapDist >= circuit.totalLengthMeters - 1000f && curLap !in mutableAnnouncedSprintLaps) {
+                            mutableAnnouncedSprintLaps.add(curLap)
+                            currentBanner = if (curLap == snapshot.totalLaps) {
+                                "🔥 FINAL 1 KM — DOUBLE POINTS SPRINT! FULL GAS!"
+                            } else {
+                                "⚡ LAP $curLap SPRINT (1 KM TO GO) — FULL GAS!"
+                            }
+                            currentBannerExpires = newElapsedMs + 4200L
+                        }
+                    }
                     val completedLap = (clampedDist / circuit.totalLengthMeters).toInt()
                     if (completedLap > rider.lastScoredLap && completedLap in 1..snapshot.totalLaps) {
                         val placements = mutableLapSprints.getOrPut(completedLap) { mutableListOf() }
@@ -518,10 +604,11 @@ object RaceEngine {
                             newPoints += awarded
                             newLastScoredLap = completedLap
                             if (rider.isPlayer && awarded > 0) {
-                                currentBanner = "⚡ LAP $completedLap SPRINT PRIME: P$place (+$awarded PTS!)"
-                                currentBannerExpires = newElapsedMs + 3800L
+                                val nextPhase = if (completedLap < snapshot.totalLaps) " • Zone 2 Recovery!" else ""
+                                currentBanner = "⚡ LAP $completedLap SPRINT PRIME: P$place (+$awarded PTS!)$nextPhase"
+                                currentBannerExpires = newElapsedMs + 4200L
                             } else if (place == 1 && awarded > 0) {
-                                currentBanner = "🏁 ${rider.shortCode} WON SPRINT PRIME LAP $completedLap (+$awarded PTS)"
+                                currentBanner = "🏁 ${rider.shortCode} WON LAP $completedLap SPRINT PRIME (+$awarded PTS)"
                                 currentBannerExpires = newElapsedMs + 3200L
                             }
                         }
@@ -617,6 +704,7 @@ object RaceEngine {
                     komPoints = newKomPoints,
                     lastScoredLap = newLastScoredLap,
                     scoredSummits = newScoredSummits,
+                    energyBank = nextEnergyBank,
                     isSpeaking = if (rider.isPlayer) snapshot.isVoiceSpeaking else rider.isSpeaking
                 )
             }
@@ -655,6 +743,7 @@ object RaceEngine {
             bannerExpiresMs = currentBannerExpires,
             lapSprintPlacements = mutableLapSprints,
             summitPlacements = mutableSummitPlacements,
+            announcedSprintZoneLaps = mutableAnnouncedSprintLaps,
             playerSteerNormalized = if (snapshot.isSteeringEnabled) playerSteerNormalized else 0f,
             playerBoostRemainingSec = nextBoostSec
         )

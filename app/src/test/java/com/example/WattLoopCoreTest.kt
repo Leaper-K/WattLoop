@@ -536,4 +536,50 @@ class WattLoopCoreTest {
         assertTrue(!com.example.update.AppUpdateChecker.isNewerVersion("1.7", "v1.6"))
         assertTrue(!com.example.update.AppUpdateChecker.isNewerVersion("1.6", ""))
     }
+
+    @Test
+    fun pointsRace_zone2RecoveryAnd1KmSprintPacing_andKomEnergyBank() {
+        // 1. Points Race: 25 km total, bots ride Zone 2 recovery (<85% FTP) during first 4 km, then surge in final 1 km
+        val flat = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        var ptsSnap = RaceEngine.createInitialRace(
+            circuit = flat,
+            raceMode = RaceMode.POINTS_RACE_5LAPS,
+            playerProfile = RiderProfile(nickname = "Kev", ftpWatts = 250)
+        ).copy(isRunning = true)
+        assertEquals(25_000f, ptsSnap.targetDistanceMeters, 1f)
+
+        // Step inside the first 4 km (Zone 2 recovery)
+        repeat(10) {
+            ptsSnap = RaceEngine.step(ptsSnap, dtSeconds = 0.05f, playerPowerWatts = 170, playerCadenceRpm = 85)
+        }
+        val avgBotZ2Watts = ptsSnap.riders.filter { !it.isPlayer }.map { it.powerWatts }.average()
+        assertTrue("Bots should ride Zone 2 recovery pace between sprints (was $avgBotZ2Watts W)", avgBotZ2Watts < 210.0)
+
+        // Place riders into the final 1 km sprint zone (4100 m) and verify bots surge + 1 km sprint banner fires
+        ptsSnap = ptsSnap.copy(
+            riders = ptsSnap.riders.map { it.copy(distanceMeters = 4100f, speedMps = 10f) }
+        )
+        ptsSnap = RaceEngine.step(ptsSnap, dtSeconds = 0.05f, playerPowerWatts = 320, playerCadenceRpm = 98)
+        val avgBotSprintWatts = ptsSnap.riders.filter { !it.isPlayer }.map { it.powerWatts }.average()
+        assertTrue("Bots should surge in final 1 km sprint zone (was $avgBotSprintWatts W)", avgBotSprintWatts > avgBotZ2Watts + 40.0)
+        assertTrue("1 km sprint zone banner should trigger", ptsSnap.activeBannerText?.contains("SPRINT") == true)
+
+        // 2. KOM Challenge: bots have energyBank and ease off on descent if far ahead
+        val komCircuit = CircuitGenerator.generate(StandardLap.COL_DU_WATT.canonicalSeed, CircuitBiome.ALPINE_SWITCHBACKS, StandardLap.COL_DU_WATT)
+        var komSnap = RaceEngine.createInitialRace(
+            circuit = komCircuit,
+            raceMode = RaceMode.KOM_CHALLENGE,
+            playerProfile = RiderProfile(nickname = "Kev", ftpWatts = 240)
+        ).copy(isRunning = true)
+        // Simulate a runaway bot 90m ahead of player on a flat/descent section
+        val runawayBot = komSnap.riders.first { !it.isPlayer }
+        komSnap = komSnap.copy(
+            riders = komSnap.riders.map { r ->
+                if (r.id == runawayBot.id) r.copy(distanceMeters = 1400f) else if (r.isPlayer) r.copy(distanceMeters = 1310f) else r
+            }
+        )
+        komSnap = RaceEngine.step(komSnap, dtSeconds = 0.05f, playerPowerWatts = 240, playerCadenceRpm = 88)
+        val afterRunaway = komSnap.riders.first { it.id == runawayBot.id }
+        assertTrue("Runaway KOM bot energyBank should remain in valid 0..1 range", afterRunaway.energyBank in 0f..1f)
+    }
 }

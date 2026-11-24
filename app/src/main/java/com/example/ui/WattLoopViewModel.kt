@@ -566,9 +566,22 @@ class WattLoopViewModel(
         val startMs = if (raceStartEpochMs > 0L) raceStartEpochMs else (System.currentTimeMillis() - durationMs)
         val title = "WattLoop: ${snap.circuit.lap.displayName} (${snap.raceMode.shortLabel})"
         val comment = RaceCommentary.generate(snap, riderProfile.value.ftpWatts, snap.isOnlineGroupRace)
-        val desc = "P${snap.playerRank}/${snap.riders.size} • ${snap.avgPlayerWatts}W avg • " +
-            "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max\n" +
-            "\"${comment.quip}\" — Recorded with WattLoop v1.6"
+        val modeExtra = when {
+            snap.raceMode.isKomChallenge -> " • ${snap.player.komPoints} KOM pts"
+            snap.raceMode.isPointsRace -> " • ${snap.player.points} Sprint pts"
+            else -> ""
+        }
+        val hrExtra = if (snap.avgPlayerHeartRateBpm > 0) " • ${snap.avgPlayerHeartRateBpm} bpm avg" else ""
+        val desc = buildString {
+            appendLine("🔥 WattLoop Roast — ${comment.headline}:")
+            appendLine("\"${comment.quip}\"")
+            appendLine()
+            appendLine(
+                "📊 P${snap.playerRank}/${snap.riders.size}$modeExtra • ${snap.avgPlayerWatts}W avg • " +
+                    "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max$hrExtra"
+            )
+            append("Recorded on WattLoop v1.7")
+        }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
             workoutName = title,

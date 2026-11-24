@@ -407,7 +407,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v1.6",
+                            text = "CLOUD & LEAGUE v1.7",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -751,7 +751,7 @@ private fun RaceModeSelectorCard(
                         val selected = mode == selectedRaceMode
                         val subtitle = when (mode) {
                             RaceMode.CIRCUIT_5KM -> "1 Lap • 5 CPU Rivals"
-                            RaceMode.POINTS_RACE_5LAPS -> "5 Laps • Sprint Primes"
+                            RaceMode.POINTS_RACE_5LAPS -> "25 km • Z2 + 1 km Sprints"
                             RaceMode.KOM_CHALLENGE -> "1 Lap • 3 Mountain Summits"
                             RaceMode.TIME_TRIAL_20KM -> "4 Laps • ${playerFtpWatts}W Ghost"
                         }

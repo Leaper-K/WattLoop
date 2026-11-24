@@ -1,4 +1,4 @@
-# WattLoop (v1.6)
+# WattLoop (v1.7)
 
 **WattLoop** is an Android indoor smart-bike trainer racing game built with Kotlin and Jetpack Compose. Connect a Bluetooth smart trainer (FTMS) and heart rate monitor—or ride in manual mode—to race AI pelotons and live online lobbies across stylized cartoon circuits, mountain passes, points races, and FTP ramp tests.
 
@@ -58,6 +58,11 @@ WattLoop was iteratively designed and built through a series of natural-language
 > *"Switch handlebar steering to true lane-holding heading physics, declutter the race HUD into a Race Settings modal with a one-tap Screenshot button, filter Bluetooth scans strictly to trainers & HRMs, and add direct Strava workout upload."*
 
 - **Result:** Upgraded steering to true speed-scaled heading/velocity lane holding, moved steering/Bluetooth/audio into an in-race **Settings (⚙️)** modal, replaced the camera toggle with a one-tap **Screenshot (📸)** saver (`Pictures/WattLoop`), restricted BLE scans strictly to cycling trainers and HRMs, and added 1 Hz `.TCX` telemetry recording with direct **Strava OAuth2 & VirtualRide workout upload**.
+
+### 10. Strava Roasts, KOM Energy Bank & 25 km Points Race Pacing (v1.7)
+> *"Include a WattLoop roast in the Strava description, add a bot energy bank + post-peak elastic band regroup to the KOM Challenge, and structure the 25 km Points Race with Zone 2 recovery regrouping between final-1 km sprint zones."*
+
+- **Result:** Added dedicated **🔥 WattLoop Roast** headers & quips to Strava activity descriptions, gave AI climbers a stamina **energy bank** plus descent/valley **elastic band regrouping** on *Col du Watt*, and tuned the 25 km Points Race so the peloton regroups at Zone 2 recovery pace for the first 4 km of each lap before exploding into a 1 km sprint prime battle (plus lightweight GitHub Releases in-app update checking).
 
 ---
 
