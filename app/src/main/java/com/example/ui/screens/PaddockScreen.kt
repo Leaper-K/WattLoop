@@ -83,6 +83,7 @@ import com.example.game.RaceEngine
 import com.example.game.RaceMode
 import com.example.game.StandardLap
 import com.example.strava.StravaConnectionState
+import com.example.update.AvailableAppUpdate
 import com.example.ui.components.CartoonAvatarCanvas
 import com.example.ui.components.CircuitMiniMapPreview
 import com.example.ui.components.ElevationRibbonCanvas
@@ -110,6 +111,7 @@ fun PaddockScreen(
     isSteeringEnabled: Boolean = false,
     isSteeringSensorAvailable: Boolean = true,
     stravaState: StravaConnectionState = StravaConnectionState(),
+    availableUpdate: AvailableAppUpdate? = null,
     trackSeed: Long,
     previewCircuit: CircuitTrack,
     topRecords: List<RaceRecordEntity>,
@@ -123,6 +125,8 @@ fun PaddockScreen(
     onToggleSteering: () -> Unit = {},
     onConnectStrava: () -> Unit = {},
     onDisconnectStrava: () -> Unit = {},
+    onDownloadUpdate: (String) -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
     onRandomizeSeed: () -> Unit,
     onStartRace: () -> Unit,
     onStartRampTest: () -> Unit,
@@ -141,6 +145,74 @@ fun PaddockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (availableUpdate != null) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.5.dp, VoltLime),
+                        colors = CardDefaults.cardColors(containerColor = InkNavy),
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                            .testTag("app_update_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "NEW UPDATE: WATTLOOP v${availableUpdate.latestVersion}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = VoltLime
+                                )
+                                Text(
+                                    text = "Later",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF94A3B8),
+                                    modifier = Modifier
+                                        .clickable(onClick = onDismissUpdate)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (availableUpdate.releaseNotes.isNotBlank()) {
+                                Text(
+                                    text = availableUpdate.releaseNotes,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFE2E8F0),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = { onDownloadUpdate(availableUpdate.downloadUrl) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VoltLime,
+                                    contentColor = InkNavy
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("download_update_button")
+                            ) {
+                                Text(
+                                    text = "Download v${availableUpdate.latestVersion} APK",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                     HeroBannerCard(

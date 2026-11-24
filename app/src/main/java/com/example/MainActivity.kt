@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -194,6 +195,7 @@ fun WattLoopApp(
     val isStravaUploading by viewModel.isStravaUploading.collectAsStateWithLifecycle()
     val stravaUploadedForRace by viewModel.stravaUploadedForRace.collectAsStateWithLifecycle()
     val stravaUploadFeedback by viewModel.stravaUploadFeedback.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     val incomingStravaCode by stravaOAuthCodeFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(incomingStravaCode) {
@@ -329,6 +331,7 @@ fun WattLoopApp(
                                             isSteeringEnabled = isSteeringEnabled,
                                             isSteeringSensorAvailable = viewModel.isSteeringSensorAvailable,
                                             stravaState = stravaState,
+                                            availableUpdate = availableUpdate,
                                             trackSeed = trackSeed,
                                             previewCircuit = previewCircuit,
                                             topRecords = topRecords,
@@ -345,6 +348,15 @@ fun WattLoopApp(
                                             onToggleSteering = viewModel::toggleSteering,
                                             onConnectStrava = { viewModel.connectStrava(context) },
                                             onDisconnectStrava = viewModel::disconnectStrava,
+                                            onDownloadUpdate = { url ->
+                                                try {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                    )
+                                                } catch (_: Exception) {
+                                                }
+                                            },
+                                            onDismissUpdate = viewModel::dismissUpdateBanner,
                                             onRandomizeSeed = viewModel::randomizeSeed,
                                             onStartRace = viewModel::startRace,
                                             onStartRampTest = viewModel::startRampTest,

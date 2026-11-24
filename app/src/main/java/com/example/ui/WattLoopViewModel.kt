@@ -35,6 +35,9 @@ import com.example.strava.StravaConnectionState
 import com.example.strava.StravaManager
 import com.example.strava.TcxWorkoutBuilder
 import com.example.strava.WorkoutTrackpoint
+import com.example.BuildConfig
+import com.example.update.AppUpdateChecker
+import com.example.update.AvailableAppUpdate
 import com.example.voice.VoiceChatManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -226,6 +229,9 @@ class WattLoopViewModel(
     private val _stravaUploadFeedback = MutableStateFlow<String?>(null)
     val stravaUploadFeedback: StateFlow<String?> = _stravaUploadFeedback.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<AvailableAppUpdate?>(null)
+    val availableUpdate: StateFlow<AvailableAppUpdate?> = _availableUpdate.asStateFlow()
+
     private var raceStartEpochMs = 0L
     private val workoutTrackpoints = mutableListOf<WorkoutTrackpoint>()
     private var pendingStravaUploadAfterAuth = false
@@ -275,6 +281,20 @@ class WattLoopViewModel(
     init {
         syncInitialProfileFromCloud()
         observeRoomStateTransitions()
+        checkForGitHubAppUpdate()
+    }
+
+    private fun checkForGitHubAppUpdate() {
+        viewModelScope.launch {
+            val update = AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+            if (update != null) {
+                _availableUpdate.value = update
+            }
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _availableUpdate.value = null
     }
 
     private fun syncInitialProfileFromCloud() {

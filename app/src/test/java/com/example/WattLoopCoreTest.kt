@@ -526,4 +526,14 @@ class WattLoopCoreTest {
         assertTrue("TCX should include HeartRateBpm", xml.contains("<HeartRateBpm><Value>148</Value></HeartRateBpm>"))
         assertTrue("TCX should include Cadence", xml.contains("<Cadence>92</Cadence>"))
     }
+
+    @Test
+    fun appUpdateChecker_comparesSemverTagsAccurately() {
+        assertTrue(com.example.update.AppUpdateChecker.isNewerVersion("1.6", "v1.7"))
+        assertTrue(com.example.update.AppUpdateChecker.isNewerVersion("1.9", "v1.10"))
+        assertTrue(com.example.update.AppUpdateChecker.isNewerVersion("1.9.9", "v2.0"))
+        assertTrue(!com.example.update.AppUpdateChecker.isNewerVersion("1.6", "v1.6"))
+        assertTrue(!com.example.update.AppUpdateChecker.isNewerVersion("1.7", "v1.6"))
+        assertTrue(!com.example.update.AppUpdateChecker.isNewerVersion("1.6", ""))
+    }
 }
