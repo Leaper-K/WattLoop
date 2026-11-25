@@ -27,10 +27,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -43,6 +45,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -99,6 +103,16 @@ import com.example.ui.theme.Tangerine
 import com.example.ui.theme.VoltLime
 import kotlin.math.roundToInt
 
+data class OverallFinishRecord(
+    val riderName: String,
+    val courseLabel: String,
+    val raceMode: String,
+    val distanceKm: Int,
+    val finishTimeMs: Long,
+    val avgWatts: Int,
+    val isCurrentUser: Boolean = false
+)
+
 @Composable
 fun PaddockScreen(
     bleState: BleUiState,
@@ -111,10 +125,12 @@ fun PaddockScreen(
     isSteeringEnabled: Boolean = false,
     isSteeringSensorAvailable: Boolean = true,
     stravaState: StravaConnectionState = StravaConnectionState(),
+    pendingStravaCount: Int = 0,
     availableUpdate: AvailableAppUpdate? = null,
     trackSeed: Long,
     previewCircuit: CircuitTrack,
     topRecords: List<RaceRecordEntity>,
+    overallRecords: List<OverallFinishRecord> = emptyList(),
     userEmail: String?,
     onOpenBleSheet: () -> Unit,
     onOpenProfileSheet: () -> Unit,
@@ -125,6 +141,7 @@ fun PaddockScreen(
     onToggleSteering: () -> Unit = {},
     onConnectStrava: () -> Unit = {},
     onDisconnectStrava: () -> Unit = {},
+    onRetryPendingStrava: () -> Unit = {},
     onDownloadUpdate: (String) -> Unit = {},
     onDismissUpdate: () -> Unit = {},
     onRandomizeSeed: () -> Unit,
@@ -213,6 +230,54 @@ fun PaddockScreen(
                 }
             }
 
+            if (pendingStravaCount > 0) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.5.dp, Color(0xFFFC4C02)),
+                        colors = CardDefaults.cardColors(containerColor = InkNavy),
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                            .testTag("strava_queue_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = Color(0xFFFC4C02))
+                                Text(
+                                    text = "$pendingStravaCount queued Strava upload${if (pendingStravaCount > 1) "s" else ""} waiting to sync",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Button(
+                                onClick = onRetryPendingStrava,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFFC4C02),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text("Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                     HeroBannerCard(
@@ -295,6 +360,7 @@ fun PaddockScreen(
                 Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                     SavedRecordsCard(
                         records = topRecords,
+                        overallRecords = overallRecords,
                         onClearRecords = onClearRecords
                     )
                 }
@@ -411,7 +477,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v1.8",
+                            text = "CLOUD & LEAGUE v1.9",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1308,11 +1374,34 @@ private fun OpponentsGridCard(
 @Composable
 private fun SavedRecordsCard(
     records: List<RaceRecordEntity>,
+    overallRecords: List<OverallFinishRecord>,
     onClearRecords: () -> Unit
 ) {
+    var showOverall by remember { mutableStateOf(false) }
+    var selectedCourse by remember { mutableStateOf<String?>(null) } // null = All Courses
+    var courseDropdownExpanded by remember { mutableStateOf(false) }
     var modeFilter by remember { mutableStateOf<String?>(null) }
-    val filteredRecords = remember(records, modeFilter) {
-        if (modeFilter == null) records else records.filter { it.raceMode == modeFilter }
+
+    val courseOptions = remember {
+        listOf<String?>(null) + StandardLap.entries.filter { !it.isCustomSeed }.map { it.displayName }
+    }
+
+    val filteredPersonal = remember(records, modeFilter, selectedCourse) {
+        records
+            .filter { modeFilter == null || it.raceMode == modeFilter }
+            .filter { selectedCourse == null || it.biomeName.contains(selectedCourse!!, ignoreCase = true) }
+            .sortedBy { it.finishTimeMs }
+    }
+
+    val filteredOverall = remember(overallRecords, modeFilter, selectedCourse) {
+        overallRecords
+            .filter { modeFilter == null || it.raceMode == modeFilter }
+            .filter {
+                selectedCourse == null ||
+                    it.courseLabel.contains(selectedCourse!!, ignoreCase = true) ||
+                    it.courseLabel == "All Courses"
+            }
+            .sortedBy { it.finishTimeMs }
     }
 
     Card(
@@ -1344,7 +1433,7 @@ private fun SavedRecordsCard(
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                if (records.isNotEmpty()) {
+                if (!showOverall && records.isNotEmpty()) {
                     IconButton(
                         onClick = onClearRecords,
                         modifier = Modifier.testTag("clear_records_button")
@@ -1357,82 +1446,229 @@ private fun SavedRecordsCard(
                 }
             }
 
-            if (records.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Personal vs. Overall Toggle + Course Dropdown
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = !showOverall,
+                    onClick = { showOverall = false },
+                    label = { Text("Personal", fontSize = 12.sp) },
+                    modifier = Modifier.testTag("records_personal_chip")
+                )
+                FilterChip(
+                    selected = showOverall,
+                    onClick = { showOverall = true },
+                    label = { Text("Overall", fontSize = 12.sp) },
+                    modifier = Modifier.testTag("records_overall_chip")
+                )
+
+                Spacer(Modifier.weight(1f))
+
+                Box {
+                    OutlinedButton(
+                        onClick = { courseDropdownExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("records_course_dropdown")
+                    ) {
+                        Text(
+                            text = selectedCourse ?: "All Courses",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = "Select course",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = courseDropdownExpanded,
+                        onDismissRequest = { courseDropdownExpanded = false }
+                    ) {
+                        courseOptions.forEach { courseName ->
+                            DropdownMenuItem(
+                                text = { Text(courseName ?: "All Courses") },
+                                onClick = {
+                                    selectedCourse = courseName
+                                    courseDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Mode filter chips
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
                     FilterChip(
                         selected = modeFilter == null,
                         onClick = { modeFilter = null },
                         label = { Text("All") }
                     )
+                }
+                item {
                     FilterChip(
                         selected = modeFilter == RaceMode.CIRCUIT_5KM.name,
                         onClick = { modeFilter = RaceMode.CIRCUIT_5KM.name },
                         label = { Text("5 KM") }
                     )
+                }
+                item {
                     FilterChip(
                         selected = modeFilter == RaceMode.TIME_TRIAL_20KM.name,
                         onClick = { modeFilter = RaceMode.TIME_TRIAL_20KM.name },
                         label = { Text("20 KM TT") }
                     )
                 }
+                item {
+                    FilterChip(
+                        selected = modeFilter == RaceMode.KOM_CHALLENGE.name,
+                        onClick = { modeFilter = RaceMode.KOM_CHALLENGE.name },
+                        label = { Text("KOM") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = modeFilter == RaceMode.POINTS_RACE_5LAPS.name,
+                        onClick = { modeFilter = RaceMode.POINTS_RACE_5LAPS.name },
+                        label = { Text("Points") }
+                    )
+                }
             }
 
-            if (filteredRecords.isEmpty()) {
-                Text(
-                    text = "Complete a 5km circuit or 20km time trial to log your fastest finish time, average watts, and rank.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                filteredRecords.take(5).forEachIndexed { idx, rec ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    color = if (rec.distanceKm >= 20) SkyCyan else VoltLime,
-                                    shape = RoundedCornerShape(6.dp)
+            if (!showOverall) {
+                if (filteredPersonal.isEmpty()) {
+                    Text(
+                        text = if (selectedCourse != null) {
+                            "No personal finish times logged on $selectedCourse yet."
+                        } else {
+                            "Complete a 5km circuit, KOM, Points Race, or 20km time trial to log your fastest finish time and unlock your PB Ghost."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    filteredPersonal.take(6).forEachIndexed { idx, rec ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Surface(
+                                        color = if (rec.distanceKm >= 20) SkyCyan else VoltLime,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${rec.distanceKm}KM",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            color = InkNavy,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = "${rec.distanceKm}KM",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        color = InkNavy,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        text = "#${idx + 1} • P${rec.rank} on ${rec.biomeName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                val hrSuffix = if (rec.avgHeartRateBpm > 0) " • ${rec.avgHeartRateBpm} bpm" else ""
+                                Text(
+                                    text = "Seed #${rec.seed} • ${rec.avgWatts}W avg • ${rec.avgCadenceRpm} rpm$hrSuffix",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = RaceEngine.formatRaceTime(rec.finishTimeMs),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = CobaltBlue
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (filteredOverall.isEmpty()) {
+                    Text(
+                        text = "Join a League or log a finish time to see Overall standings here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    filteredOverall.take(8).forEachIndexed { idx, rec ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (rec.isCurrentUser) VoltLime.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        color = if (rec.distanceKm >= 20) SkyCyan else VoltLime,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${rec.distanceKm}KM",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            color = InkNavy,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "#${idx + 1} • ${rec.riderName}${if (rec.isCurrentUser) " (You)" else ""}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (rec.isCurrentUser) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
-                                    text = "#${idx + 1} • P${rec.rank} on ${rec.biomeName}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "${rec.courseLabel} • ${rec.avgWatts}W avg",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            val hrSuffix = if (rec.avgHeartRateBpm > 0) " • ${rec.avgHeartRateBpm} bpm" else ""
                             Text(
-                                text = "Seed #${rec.seed} • ${rec.avgWatts}W avg • ${rec.avgCadenceRpm} rpm$hrSuffix",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = RaceEngine.formatRaceTime(rec.finishTimeMs),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = CobaltBlue
                             )
                         }
-                        Text(
-                            text = RaceEngine.formatRaceTime(rec.finishTimeMs),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = CobaltBlue
-                        )
                     }
                 }
             }

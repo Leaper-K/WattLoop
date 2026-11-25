@@ -84,6 +84,7 @@ import com.example.game.RaceEngine
 import com.example.game.RaceMode
 import com.example.game.RaceSnapshot
 import com.example.game.RaceStanding
+import com.example.game.VirtualDrivetrain
 import com.example.ui.ManualPedalInput
 import com.example.ui.components.CircuitMiniMapPreview
 import com.example.ui.components.CircuitRaceCanvas
@@ -107,6 +108,7 @@ fun RaceScreen(
     playerFtpWatts: Int,
     leaderboardExpanded: Boolean,
     isAudioEnabled: Boolean = true,
+    soundtrackThemeName: String = "1983 Electro Peloton",
     isStravaConnected: Boolean = false,
     isStravaUploading: Boolean = false,
     isStravaUploaded: Boolean = false,
@@ -118,6 +120,9 @@ fun RaceScreen(
     onTakeScreenshot: () -> Unit = {},
     onToggleVoiceMute: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
+    onCycleSoundtrackTheme: () -> Unit = {},
+    onShiftGearUp: () -> Unit = {},
+    onShiftGearDown: () -> Unit = {},
     onToggleSteering: () -> Unit = {},
     onRecenterSteering: () -> Unit = {},
     onUpdateFtpFromTt: (Int) -> Unit = {},
@@ -432,6 +437,67 @@ fun RaceScreen(
                 )
             }
 
+            // Virtual Gear Shifter Pill (50/34 x 11-34 compact drivetrain — tap, gamepad, keyboard, or BLE shifter)
+            val currentGear = VirtualDrivetrain.gearAt(snapshot.virtualGearIndex)
+            val gradeOffset = VirtualDrivetrain.ftmsGradeOffsetPercent(snapshot.virtualGearIndex)
+            Surface(
+                color = InkNavy.copy(alpha = 0.86f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .testTag("virtual_gear_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onShiftGearDown,
+                        enabled = snapshot.virtualGearIndex > 0,
+                        border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .testTag("gear_down_button")
+                    ) {
+                        Text("−", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = currentGear.label,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = VoltLime
+                        )
+                        Text(
+                            text = "VIRTUAL GEAR (%+.1f%%)".format(gradeOffset),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onShiftGearUp,
+                        enabled = snapshot.virtualGearIndex < VirtualDrivetrain.GEARS.lastIndex,
+                        border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .testTag("gear_up_button")
+                    ) {
+                        Text("+", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                    }
+                }
+            }
+
             MinimalistPowerHud(
                 snapshot = snapshot,
                 bleState = bleState,
@@ -477,6 +543,7 @@ fun RaceScreen(
                 isAuxConnected = isAuxConnected,
                 isHrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED,
                 isAudioEnabled = isAudioEnabled,
+                soundtrackThemeName = soundtrackThemeName,
                 onToggleSteering = onToggleSteering,
                 onRecenterSteering = onRecenterSteering,
                 onOpenBleSheet = {
@@ -484,6 +551,7 @@ fun RaceScreen(
                     onOpenBleSheet()
                 },
                 onToggleAudio = onToggleAudio,
+                onCycleSoundtrackTheme = onCycleSoundtrackTheme,
                 onDismiss = { showRaceSettings = false }
             )
         }
@@ -498,10 +566,12 @@ private fun RaceSettingsDialog(
     isAuxConnected: Boolean,
     isHrmConnected: Boolean,
     isAudioEnabled: Boolean,
+    soundtrackThemeName: String,
     onToggleSteering: () -> Unit,
     onRecenterSteering: () -> Unit,
     onOpenBleSheet: () -> Unit,
     onToggleAudio: () -> Unit,
+    onCycleSoundtrackTheme: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -730,54 +800,72 @@ private fun RaceSettingsDialog(
                     border = BorderStroke(1.dp, if (isAudioEnabled) SunGold else Color(0x33FFFFFF)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = if (isAudioEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                                contentDescription = null,
-                                tint = if (isAudioEnabled) SunGold else Color(0xFF94A3B8),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Music & Crowd FX",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAudioEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                    contentDescription = null,
+                                    tint = if (isAudioEnabled) SunGold else Color(0xFF94A3B8),
+                                    modifier = Modifier.size(20.dp)
                                 )
+                                Column {
+                                    Text(
+                                        text = "Music & Crowd FX",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isAudioEnabled) soundtrackThemeName else "Muted",
+                                        fontSize = 11.sp,
+                                        color = if (isAudioEnabled) SunGold else Color(0xFF94A3B8)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onToggleAudio,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isAudioEnabled) SunGold else Color(0xFF475569),
+                                    contentColor = if (isAudioEnabled) InkNavy else Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("audio_sound_toggle")
+                            ) {
                                 Text(
-                                    text = if (isAudioEnabled) "Synth soundtrack & Alpine cowbells ON" else "Muted",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8)
+                                    text = if (isAudioEnabled) "ON" else "OFF",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
                                 )
                             }
                         }
-                        Button(
-                            onClick = onToggleAudio,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isAudioEnabled) SunGold else Color(0xFF475569),
-                                contentColor = if (isAudioEnabled) InkNavy else Color.White
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .height(38.dp)
-                                .testTag("audio_sound_toggle")
-                        ) {
-                            Text(
-                                text = if (isAudioEnabled) "ON" else "OFF",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
+                        if (isAudioEnabled) {
+                            OutlinedButton(
+                                onClick = onCycleSoundtrackTheme,
+                                border = BorderStroke(1.dp, SunGold.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(34.dp)
+                                    .testTag("cycle_music_theme_button")
+                            ) {
+                                Text("Switch TDF Theme →", fontSize = 11.sp, color = SunGold, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

@@ -18,6 +18,13 @@ object FtmsUuids {
     val HEART_RATE_SERVICE: UUID = UUID.fromString("0000180D-0000-1000-8000-00805f9b34fb")
     val HEART_RATE_MEASUREMENT: UUID = UUID.fromString("00002A37-0000-1000-8000-00805f9b34fb")
 
+    // BLE Shifter / Clicker services (Zwift Click / Play custom service + standard BLE HID)
+    val ZWIFT_CLICK_SERVICE: UUID = UUID.fromString("00000001-19ca-4651-86e5-fa29dcdd09d1")
+    val ZWIFT_CLICK_NOTIFY_CHAR: UUID = UUID.fromString("00000002-19ca-4651-86e5-fa29dcdd09d1")
+    val ZWIFT_CLICK_WRITE_CHAR: UUID = UUID.fromString("00000003-19ca-4651-86e5-fa29dcdd09d1")
+    val BLE_HID_SERVICE: UUID = UUID.fromString("00001812-0000-1000-8000-00805f9b34fb")
+    val BLE_HID_REPORT_CHAR: UUID = UUID.fromString("00002A4D-0000-1000-8000-00805f9b34fb")
+
     val CCC_DESCRIPTOR: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 }
 

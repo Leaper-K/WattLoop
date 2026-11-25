@@ -28,6 +28,13 @@ import kotlin.random.Random
  *
  * Runs efficiently via Android AudioTrack with pre-rendered synth waveforms to ensure zero CPU overhead.
  */
+enum class SoundtrackTheme(val displayName: String) {
+    KRAFTWERK_1983("1983 Electro Peloton"),
+    GRAND_TOUR_BRASS("Grand Tour Fanfare"),
+    ALPINE_SYNTH("Alpe d'Huez Climb"),
+    CHAMPS_SPRINT("Champs-Élysées Finale")
+}
+
 class RaceSoundtrackEngine(
     private val scope: CoroutineScope
 ) {
@@ -44,11 +51,23 @@ class RaceSoundtrackEngine(
     private val _isAudioEnabled = MutableStateFlow(true)
     val isAudioEnabled: StateFlow<Boolean> = _isAudioEnabled.asStateFlow()
 
+    private val _selectedTheme = MutableStateFlow(SoundtrackTheme.KRAFTWERK_1983)
+    val selectedTheme: StateFlow<SoundtrackTheme> = _selectedTheme.asStateFlow()
+
     @Volatile
     private var crowdIntensity: Float = 0.35f // 0.0f = calm, 1.0f = full roadside frenzy
 
     @Volatile
     private var cowbellTriggerCount: Int = 0
+
+    @Volatile
+    private var cheerBurstSamples: Int = 0
+
+    @Volatile
+    private var jeerBurstSamples: Int = 0
+
+    @Volatile
+    private var shiftClickSamples: Int = 0
 
     @Volatile
     private var isRunning: Boolean = false
@@ -57,9 +76,28 @@ class RaceSoundtrackEngine(
     private var audioTrack: AudioTrack? = null
     private var playJob: Job? = null
 
-    // Pre-rendered Kraftwerk music loop (336 KB of PCM audio in RAM)
-    private val musicLoopBuffer: ShortArray by lazy {
-        generateKraftwerkLoop()
+    // Pre-rendered procedural TDF-inspired music loops (lazy-generated on demand)
+    private val kraftwerkLoop: ShortArray by lazy { generateKraftwerkLoop() }
+    private val grandTourBrassLoop: ShortArray by lazy { generateGrandTourBrassLoop() }
+    private val alpineSynthLoop: ShortArray by lazy { generateAlpineSynthLoop() }
+    private val champsSprintLoop: ShortArray by lazy { generateChampsSprintLoop() }
+
+    private fun activeMusicLoop(): ShortArray = when (_selectedTheme.value) {
+        SoundtrackTheme.KRAFTWERK_1983 -> kraftwerkLoop
+        SoundtrackTheme.GRAND_TOUR_BRASS -> grandTourBrassLoop
+        SoundtrackTheme.ALPINE_SYNTH -> alpineSynthLoop
+        SoundtrackTheme.CHAMPS_SPRINT -> champsSprintLoop
+    }
+
+    fun selectTheme(theme: SoundtrackTheme) {
+        _selectedTheme.value = theme
+    }
+
+    fun cycleTheme(): SoundtrackTheme {
+        val entries = SoundtrackTheme.entries
+        val next = entries[(entries.indexOf(_selectedTheme.value) + 1) % entries.size]
+        _selectedTheme.value = next
+        return next
     }
 
     fun toggleAudio() {
@@ -76,6 +114,24 @@ class RaceSoundtrackEngine(
 
     fun triggerCowbell() {
         cowbellTriggerCount = 4
+    }
+
+    /** Celebratory roadside crowd roar + cowbells + ascending fanfare stinger (2.2s). */
+    fun triggerCrowdCheer() {
+        cheerBurstSamples = (SAMPLE_RATE * 2.2f).toInt()
+        jeerBurstSamples = 0
+        cowbellTriggerCount = 6
+    }
+
+    /** Playful roadside crowd groan/jeer + descending brass stinger (1.8s). */
+    fun triggerCrowdJeer() {
+        jeerBurstSamples = (SAMPLE_RATE * 1.8f).toInt()
+        cheerBurstSamples = 0
+    }
+
+    /** Crisp mechanical derailleur click on virtual gear shift. */
+    fun triggerShiftClick() {
+        shiftClickSamples = 550
     }
 
     fun start() {
@@ -160,7 +216,6 @@ class RaceSoundtrackEngine(
         playJob = scope.launch(Dispatchers.IO) {
             val chunk = ShortArray(CHUNK_SIZE)
             var loopIdx = 0
-            val loopLen = musicLoopBuffer.size
 
             // Crowd noise filter states (pink/brown noise generator)
             var crowdFilter1 = 0f
@@ -174,6 +229,9 @@ class RaceSoundtrackEngine(
             while (isActive && isRunning) {
                 val enabled = _isAudioEnabled.value
                 val intensity = crowdIntensity
+                val currentLoop = activeMusicLoop()
+                val loopLen = currentLoop.size
+                if (loopIdx >= loopLen) loopIdx %= loopLen
 
                 for (i in 0 until CHUNK_SIZE) {
                     if (!enabled) {
@@ -181,8 +239,8 @@ class RaceSoundtrackEngine(
                         continue
                     }
 
-                    // 1. Music component from pre-rendered Kraftwerk loop
-                    val musicSample = musicLoopBuffer[loopIdx].toFloat()
+                    // 1. Music component from active TDF-inspired procedural loop
+                    val musicSample = currentLoop[loopIdx].toFloat()
                     loopIdx = (loopIdx + 1) % loopLen
 
                     // 2. Crowd Cheering Synthesis (roadside cycling fans)
@@ -195,6 +253,51 @@ class RaceSoundtrackEngine(
                     crowdFilter1 = crowdFilter1 * 0.92f + whiteNoise * 0.08f
                     crowdFilter2 = crowdFilter2 * 0.94f + crowdFilter1 * 0.06f
                     val crowdSample = crowdFilter2 * crowdSwell * 6500f
+
+                    // 2b. Event Crowd Cheer Burst (checkpoint points / podium / win)
+                    var eventFx = 0f
+                    val cheerRem = cheerBurstSamples
+                    if (cheerRem > 0) {
+                        val totalCheer = SAMPLE_RATE * 2.2f
+                        val t = (totalCheer - cheerRem) / SAMPLE_RATE.toFloat()
+                        val env = (t / 0.15f).coerceAtMost(1f) * (cheerRem / (SAMPLE_RATE * 0.6f)).coerceAtMost(1f)
+                        val roar = (crowdFilter1 * 1.4f + crowdFilter2 * 2.2f) * 9500f * env
+                        // Ascending celebratory brass triad (D5 -> F#5 -> A5)
+                        val noteFreq = when {
+                            t < 0.20f -> 587.33f
+                            t < 0.40f -> 739.99f
+                            t < 0.85f -> 880.00f
+                            else -> 0f
+                        }
+                        val brass = if (noteFreq > 0f) {
+                            (sin(2f * PI.toFloat() * noteFreq * t) + 0.45f * sin(4f * PI.toFloat() * noteFreq * t)) * 5200f * exp(-2.2f * t)
+                        } else 0f
+                        eventFx += roar + brass
+                        cheerBurstSamples = cheerRem - 1
+                    }
+
+                    // 2c. Event Crowd Jeer / Groan Burst (missed points / off-podium)
+                    val jeerRem = jeerBurstSamples
+                    if (jeerRem > 0) {
+                        val totalJeer = SAMPLE_RATE * 1.8f
+                        val t = (totalJeer - jeerRem) / SAMPLE_RATE.toFloat()
+                        val env = (t / 0.12f).coerceAtMost(1f) * (jeerRem / (SAMPLE_RATE * 0.5f)).coerceAtMost(1f)
+                        // Playful descending crowd "ohhh!" + sad horn glissando (G3 -> Eb3 -> C3)
+                        val groanFreq = 260f - 85f * (t / 1.8f)
+                        val groan = (sin(2f * PI.toFloat() * groanFreq * t) * 0.7f +
+                            sin(2f * PI.toFloat() * (groanFreq * 1.5f) * t) * 0.3f) * 4200f * env
+                        val booNoise = crowdFilter2 * 7000f * env
+                        eventFx += groan + booNoise
+                        jeerBurstSamples = jeerRem - 1
+                    }
+
+                    // 2d. Mechanical Derailleur Shift Click
+                    val clickRem = shiftClickSamples
+                    if (clickRem > 0) {
+                        val t = (550 - clickRem).toFloat() / SAMPLE_RATE.toFloat()
+                        eventFx += sin(2f * PI.toFloat() * 2900f * t) * exp(-160f * t) * 7800f
+                        shiftClickSamples = clickRem - 1
+                    }
 
                     // 3. Alpine Cowbells
                     if (cowbellTriggerCount > 0 && cowbellSamplePos > 4000) {
@@ -217,7 +320,7 @@ class RaceSoundtrackEngine(
                     }
 
                     // Combined output with soft-clipping
-                    val mixed = (musicSample * 0.82f + crowdSample * 0.40f + cowbellSample * 0.55f)
+                    val mixed = (musicSample * 0.78f + crowdSample * 0.38f + cowbellSample * 0.50f + eventFx * 0.75f)
                     chunk[i] = mixed.coerceIn(-32767f, 32767f).toInt().toShort()
                 }
 
@@ -472,6 +575,141 @@ class RaceSoundtrackEngine(
             buffer[sampleIdx] = totalMix.coerceIn(-32767f, 32767f).toInt().toShort()
         }
 
+        return buffer
+    }
+
+    /**
+     * Classic Grand Tour TV Broadcast Fanfare (triumphant C-major brass & driving snare march).
+     */
+    private fun generateGrandTourBrassLoop(): ShortArray {
+        return synthesizeThemeLoop(
+            bpm = 132,
+            seed = 1986,
+            bassNotes = floatArrayOf(130.81f, 130.81f, 146.83f, 164.81f, 174.61f, 174.61f, 196.00f, 196.00f),
+            melody = mapOf(
+                0 to (523.25f to 3), 4 to (659.25f to 2), 6 to (783.99f to 2),
+                8 to (1046.50f to 4), 12 to (880.00f to 2), 14 to (783.99f to 2),
+                16 to (698.46f to 3), 20 to (880.00f to 2), 22 to (783.99f to 2),
+                24 to (659.25f to 4), 28 to (587.33f to 4),
+                32 to (523.25f to 3), 36 to (659.25f to 2), 38 to (783.99f to 2),
+                40 to (987.77f to 4), 44 to (880.00f to 2), 46 to (783.99f to 2),
+                48 to (1046.50f to 6), 56 to (783.99f to 4), 60 to (659.25f to 4)
+            ),
+            brassHarmonics = true
+        )
+    }
+
+    /**
+     * Alpe d'Huez Synth Climb (dramatic 118 BPM A-minor climbing arpeggio & pulsing bass).
+     */
+    private fun generateAlpineSynthLoop(): ShortArray {
+        return synthesizeThemeLoop(
+            bpm = 118,
+            seed = 1995,
+            bassNotes = floatArrayOf(110.00f, 110.00f, 87.31f, 87.31f, 98.00f, 98.00f, 82.41f, 98.00f),
+            melody = mapOf(
+                0 to (440.00f to 2), 2 to (523.25f to 2), 4 to (659.25f to 4),
+                8 to (587.33f to 2), 10 to (523.25f to 2), 12 to (493.88f to 4),
+                16 to (349.23f to 2), 18 to (440.00f to 2), 20 to (523.25f to 4),
+                24 to (587.33f to 4), 28 to (659.25f to 4),
+                32 to (659.25f to 2), 34 to (783.99f to 2), 36 to (880.00f to 4),
+                40 to (783.99f to 2), 42 to (659.25f to 2), 44 to (587.33f to 4),
+                48 to (523.25f to 4), 52 to (493.88f to 4), 56 to (440.00f to 6)
+            ),
+            brassHarmonics = false
+        )
+    }
+
+    /**
+     * Champs-Élysées Finale (high-energy 138 BPM Euro-synth sprint melody & rapid pulse).
+     */
+    private fun generateChampsSprintLoop(): ShortArray {
+        return synthesizeThemeLoop(
+            bpm = 138,
+            seed = 2003,
+            bassNotes = floatArrayOf(146.83f, 146.83f, 116.54f, 116.54f, 130.81f, 130.81f, 164.81f, 146.83f),
+            melody = mapOf(
+                0 to (587.33f to 2), 2 to (698.46f to 2), 4 to (880.00f to 2), 6 to (1174.66f to 2),
+                8 to (1046.50f to 2), 10 to (880.00f to 2), 12 to (783.99f to 4),
+                16 to (587.33f to 2), 18 to (783.99f to 2), 20 to (932.33f to 4),
+                24 to (880.00f to 2), 26 to (783.99f to 2), 28 to (698.46f to 4),
+                32 to (523.25f to 2), 34 to (659.25f to 2), 36 to (783.99f to 2), 38 to (1046.50f to 2),
+                40 to (987.77f to 2), 42 to (880.00f to 2), 44 to (783.99f to 4),
+                48 to (880.00f to 2), 50 to (987.77f to 2), 52 to (1174.66f to 4), 56 to (880.00f to 6)
+            ),
+            brassHarmonics = true
+        )
+    }
+
+    private fun synthesizeThemeLoop(
+        bpm: Int,
+        seed: Int,
+        bassNotes: FloatArray,
+        melody: Map<Int, Pair<Float, Int>>,
+        brassHarmonics: Boolean
+    ): ShortArray {
+        val samplesPerStep = (SAMPLE_RATE * 60) / (bpm * 4)
+        val totalSamples = TOTAL_STEPS * samplesPerStep
+        val buffer = ShortArray(totalSamples)
+        val random = Random(seed)
+
+        var bassPhase = 0f
+        var leadPhase = 0f
+        var leadFreq = 0f
+        var leadRem = 0
+        var leadTotal = 1
+
+        for (i in 0 until totalSamples) {
+            val step = (i / samplesPerStep).coerceAtMost(TOTAL_STEPS - 1)
+            val stepSample = i % samplesPerStep
+            val stepT = stepSample.toFloat() / SAMPLE_RATE.toFloat()
+
+            // Driving bassline
+            val bFreq = bassNotes[(step / 8) % bassNotes.size]
+            bassPhase += (2f * PI.toFloat() * bFreq) / SAMPLE_RATE.toFloat()
+            if (bassPhase > 2f * PI) bassPhase -= (2f * PI).toFloat()
+            val bassEnv = exp(-12f * stepT)
+            val bassOut = (sin(bassPhase) + 0.35f * sin(2f * bassPhase)) * bassEnv * 5800f
+
+            // Punchy kick on 4-on-the-floor + snare on 4 & 12 + crisp hi-hat
+            val beatStep = step % 4
+            var drumOut = 0f
+            if (beatStep == 0 && stepSample < 1200) {
+                val kickFreq = 52f + 130f * exp(-36f * stepT)
+                drumOut += sin(2f * PI.toFloat() * kickFreq * stepT) * exp(-18f * stepT) * 7600f
+            }
+            if ((step % 8 == 4) && stepSample < 1000) {
+                drumOut += (random.nextFloat() * 2f - 1f) * exp(-28f * stepT) * 5400f
+            }
+            if (stepSample < 320) {
+                val hhGain = if (beatStep == 2) 2600f else 1300f
+                drumOut += (random.nextFloat() * 2f - 1f) * exp(-70f * stepT) * hhGain
+            }
+
+            // Lead synth / brass melody
+            if (stepSample == 0 && melody.containsKey(step)) {
+                val (f, dur) = melody[step]!!
+                leadFreq = f
+                leadRem = dur * samplesPerStep
+                leadTotal = leadRem.coerceAtLeast(1)
+            }
+            var leadOut = 0f
+            if (leadRem > 0 && leadFreq > 0f) {
+                val lt = (leadTotal - leadRem).toFloat() / SAMPLE_RATE.toFloat()
+                leadPhase += (2f * PI.toFloat() * leadFreq) / SAMPLE_RATE.toFloat()
+                if (leadPhase > 2f * PI) leadPhase -= (2f * PI).toFloat()
+                val env = (lt / 0.015f).coerceAtMost(1f) * (leadRem / (0.04f * SAMPLE_RATE)).coerceIn(0f, 1f)
+                val wave = if (brassHarmonics) {
+                    sin(leadPhase) + 0.55f * sin(2f * leadPhase) + 0.25f * sin(3f * leadPhase)
+                } else {
+                    sin(leadPhase) + 0.40f * sin(2f * leadPhase)
+                }
+                leadOut = wave * env * 5200f
+                leadRem--
+            }
+
+            buffer[i] = (bassOut + drumOut + leadOut).coerceIn(-32767f, 32767f).toInt().toShort()
+        }
         return buffer
     }
 }

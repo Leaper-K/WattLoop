@@ -17,6 +17,7 @@ data class ScannedTrainerDevice(
     val supportsCsc: Boolean,
     val supportsCps: Boolean,
     val supportsHrm: Boolean = false,
+    val supportsShifter: Boolean = false,
     val device: BluetoothDevice? = null
 )
 
@@ -48,6 +49,9 @@ data class BleUiState(
     val auxConnectionState: BleConnectionState = BleConnectionState.DISCONNECTED,
     val connectedAuxName: String? = null,
     val connectedAuxAddress: String? = null,
+    val shifterConnectionState: BleConnectionState = BleConnectionState.DISCONNECTED,
+    val connectedShifterName: String? = null,
+    val connectedShifterAddress: String? = null,
     val supportsResistanceControl: Boolean = false,
     val discoveredDevices: List<ScannedTrainerDevice> = emptyList(),
     val telemetry: TrainerTelemetry = TrainerTelemetry(),

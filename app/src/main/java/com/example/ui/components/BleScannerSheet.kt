@@ -66,13 +66,16 @@ fun BleScannerSheet(
     onSelectTrainer: (ScannedTrainerDevice) -> Unit,
     onSelectHrm: (ScannedTrainerDevice) -> Unit,
     onSelectAuxSensor: (ScannedTrainerDevice) -> Unit = {},
+    onSelectShifter: (ScannedTrainerDevice) -> Unit = {},
     onDisconnectTrainer: () -> Unit,
     onDisconnectHrm: () -> Unit,
-    onDisconnectAuxSensor: () -> Unit = {}
+    onDisconnectAuxSensor: () -> Unit = {},
+    onDisconnectShifter: () -> Unit = {}
 ) {
     val trainerConnected = bleState.connectionState == BleConnectionState.CONNECTED
     val hrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED
     val auxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
+    val shifterConnected = bleState.shifterConnectionState == BleConnectionState.CONNECTED
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -98,7 +101,7 @@ fun BleScannerSheet(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = when {
-                                trainerConnected || hrmConnected || auxConnected -> Icons.Rounded.BluetoothConnected
+                                trainerConnected || hrmConnected || auxConnected || shifterConnected -> Icons.Rounded.BluetoothConnected
                                 bleState.isScanning -> Icons.Rounded.BluetoothSearching
                                 else -> Icons.Rounded.Bluetooth
                             },
@@ -109,7 +112,7 @@ fun BleScannerSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Bluetooth Sensors (3 Slots)",
+                        text = "Bluetooth Sensors (4 Slots)",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
@@ -275,6 +278,53 @@ fun BleScannerSheet(
                 }
             }
 
+            if (shifterConnected) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF7FF)),
+                    border = BorderStroke(1.5.dp, CobaltBlue),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Connected BLE Shifter",
+                                tint = CobaltBlue
+                            )
+                            Column {
+                                Text(
+                                    text = bleState.connectedShifterName ?: "BLE Shifter",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = InkNavy
+                                )
+                                Text(
+                                    text = "Virtual Gears Active (Slot 4)",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    color = CobaltBlue
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onDisconnectShifter,
+                            modifier = Modifier.testTag("ble_disconnect_shifter_button")
+                        ) {
+                            Text("Disconnect")
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -338,10 +388,12 @@ fun BleScannerSheet(
                 ) {
                     items(bleState.discoveredDevices, key = { it.address }) { dev ->
                         val isHrmOnly = dev.supportsHrm && !dev.supportsFtms && !dev.supportsCsc && !dev.supportsCps
+                        val isShifterOnly = dev.supportsShifter && !dev.supportsFtms && !dev.supportsCsc && !dev.supportsCps
                         val isAuxOnly = (dev.supportsCps || dev.supportsCsc) && !dev.supportsFtms
                         Card(
                             onClick = {
                                 when {
+                                    isShifterOnly -> onSelectShifter(dev)
                                     isHrmOnly -> onSelectHrm(dev)
                                     trainerConnected && isAuxOnly -> onSelectAuxSensor(dev)
                                     else -> onSelectTrainer(dev)
@@ -371,6 +423,7 @@ fun BleScannerSheet(
                                         if (dev.supportsCsc) ServiceBadge("CADENCE/SPD", CobaltBlue, Color.White)
                                         if (dev.supportsCps) ServiceBadge("POWER", Color(0xFFFF8C24), InkNavy)
                                         if (dev.supportsHrm) ServiceBadge("HRM", CoralClimb, Color.White)
+                                        if (dev.supportsShifter) ServiceBadge("SHIFTER", Color(0xFF7C3AED), Color.White)
                                     }
                                 }
                                 Row(

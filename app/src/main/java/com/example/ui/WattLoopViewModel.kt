@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.RaceSoundtrackEngine
+import com.example.audio.SoundtrackTheme
 import com.example.ble.BleConnectionState
 import com.example.ble.BleTrainerManager
 import com.example.ble.BleUiState
@@ -14,6 +15,7 @@ import com.example.data.RaceRecordRepository
 import com.example.data.RiderProfile
 import com.example.data.RiderProfileStore
 import com.example.data.WattLoopDatabase
+import com.example.firebase.AnalyticsTracker
 import com.example.firebase.CloudLeague
 import com.example.firebase.CloudRaceRecord
 import com.example.firebase.CloudRaceRoom
@@ -29,12 +31,15 @@ import com.example.game.RaceSnapshot
 import com.example.game.RampTestEngine
 import com.example.game.RampTestState
 import com.example.game.StandardLap
+import com.example.game.VirtualDrivetrain
 import com.example.sensor.SteeringSensorManager
 import com.example.share.RacePosterSharer
 import com.example.strava.StravaConnectionState
 import com.example.strava.StravaManager
+import com.example.strava.StravaUploadQueue
 import com.example.strava.TcxWorkoutBuilder
 import com.example.strava.WorkoutTrackpoint
+import com.example.ui.screens.OverallFinishRecord
 import com.example.training.AiWorkoutGenerator
 import com.example.training.StructuredWorkout
 import com.example.training.TrainingEngine
@@ -54,6 +59,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -117,6 +123,16 @@ class WattLoopViewModel(
     val isVoiceMuted: StateFlow<Boolean> = voiceManager.isMuted
     val isVoiceSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
     val isAudioEnabled: StateFlow<Boolean> = soundtrackEngine.isAudioEnabled
+    val soundtrackTheme: StateFlow<SoundtrackTheme> = soundtrackEngine.selectedTheme
+
+    val stravaQueue = StravaUploadQueue(application.applicationContext)
+    val pendingStravaCount: StateFlow<Int> = stravaQueue.pendingUploads
+        .map { it.size }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = stravaQueue.pendingUploads.value.size
+        )
 
     val topRecords: StateFlow<List<RaceRecordEntity>> = repository.topRecords
         .stateIn(
@@ -148,6 +164,58 @@ class WattLoopViewModel(
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = CloudUiState.Loading
             )
+
+    val overallFinishRecords: StateFlow<List<OverallFinishRecord>> =
+        combine(topRecords, myLeaguesState, riderProfile) { local, leaguesUi, profile ->
+            val combined = mutableListOf<OverallFinishRecord>()
+            local.forEach { r ->
+                combined += OverallFinishRecord(
+                    riderName = profile.nickname.ifBlank { "You" },
+                    courseLabel = r.biomeName,
+                    raceMode = r.raceMode,
+                    distanceKm = r.distanceKm,
+                    finishTimeMs = r.finishTimeMs,
+                    avgWatts = r.avgWatts,
+                    isCurrentUser = true
+                )
+            }
+            val leagues = (leaguesUi as? CloudUiState.Success)?.data.orEmpty()
+            val seenLeagueEntries = mutableSetOf<String>()
+            leagues.forEach { league ->
+                league.standings.forEach { (uid, m) ->
+                    if (uid == currentUserId) return@forEach
+                    val course = m.lastLapName.ifBlank { "All Courses" }
+                    val watts = if (m.bestWatts > 0) m.bestWatts else m.ftpWatts
+                    if (m.best5kmMs > 0L && seenLeagueEntries.add("${uid}_5k_${m.best5kmMs}")) {
+                        combined += OverallFinishRecord(
+                            riderName = m.nickname.ifBlank { "Rider" },
+                            courseLabel = course,
+                            raceMode = RaceMode.CIRCUIT_5KM.name,
+                            distanceKm = 5,
+                            finishTimeMs = m.best5kmMs,
+                            avgWatts = watts,
+                            isCurrentUser = false
+                        )
+                    }
+                    if (m.best20kmMs > 0L && seenLeagueEntries.add("${uid}_20k_${m.best20kmMs}")) {
+                        combined += OverallFinishRecord(
+                            riderName = m.nickname.ifBlank { "Rider" },
+                            courseLabel = course,
+                            raceMode = RaceMode.TIME_TRIAL_20KM.name,
+                            distanceKm = 20,
+                            finishTimeMs = m.best20kmMs,
+                            avgWatts = watts,
+                            isCurrentUser = false
+                        )
+                    }
+                }
+            }
+            combined.sortedBy { it.finishTimeMs }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
 
     val cloudHistoryState: StateFlow<CloudUiState<List<CloudRaceRecord>>> =
         cloudRepo.observeRaceHistory(currentUserId)
@@ -279,6 +347,9 @@ class WattLoopViewModel(
     private var trainingStartEpochMs = 0L
     private val trainingTrackpoints = mutableListOf<WorkoutTrackpoint>()
     private var pendingTrainingStravaUploadAfterAuth = false
+    private var raceAnalyticsEndLogged = false
+    private var rampAnalyticsEndLogged = false
+    private var trainingAnalyticsEndLogged = false
 
     private val _manualInput = MutableStateFlow(ManualPedalInput())
     val manualInput: StateFlow<ManualPedalInput> = _manualInput.asStateFlow()
@@ -314,6 +385,28 @@ class WattLoopViewModel(
         syncInitialProfileFromCloud()
         observeRoomStateTransitions()
         checkForGitHubAppUpdate()
+        observeBleShifterEvents()
+        autoFlushStravaQueueIfConnected()
+    }
+
+    private fun observeBleShifterEvents() {
+        viewModelScope.launch {
+            bleManager.shiftEvents.collect { delta ->
+                if (_currentScreen.value == AppScreen.RACE) {
+                    shiftVirtualGear(delta)
+                }
+            }
+        }
+    }
+
+    private fun autoFlushStravaQueueIfConnected() {
+        viewModelScope.launch {
+            stravaState.collect { st ->
+                if (st.isConnected && stravaQueue.pendingUploads.value.isNotEmpty()) {
+                    retryPendingStravaUploads()
+                }
+            }
+        }
     }
 
     private fun checkForGitHubAppUpdate() {
@@ -372,7 +465,22 @@ class WattLoopViewModel(
     }
 
     fun selectTab(tab: PaddockTab) {
+        if (_selectedTab.value != tab) {
+            AnalyticsTracker.logTabViewed(tab.name)
+        }
         _selectedTab.value = tab
+    }
+
+    private fun isBlePowerConnected(): Boolean {
+        val ble = bleState.value
+        return ble.connectionState == BleConnectionState.CONNECTED ||
+            ble.auxConnectionState == BleConnectionState.CONNECTED
+    }
+
+    private fun raceAnalyticsMode(snapshot: RaceSnapshot): String = when {
+        snapshot.isOnlineGroupRace -> "group_online"
+        snapshot.raceMode.isFreeRide -> "free_ride"
+        else -> "solo_race"
     }
 
     fun clearStatusMessage() {
@@ -403,6 +511,10 @@ class WattLoopViewModel(
         bleManager.connectAuxSensor(device)
     }
 
+    fun connectShifter(device: ScannedTrainerDevice) {
+        bleManager.connectShifter(device)
+    }
+
     fun disconnectTrainer() {
         bleManager.disconnectTrainerOnly()
     }
@@ -413,6 +525,53 @@ class WattLoopViewModel(
 
     fun disconnectAuxSensor() {
         bleManager.disconnectAuxSensor()
+    }
+
+    fun disconnectShifter() {
+        bleManager.disconnectShifter()
+    }
+
+    fun shiftVirtualGear(delta: Int) {
+        val current = _raceSnapshot.value
+        val nextGear = VirtualDrivetrain.shift(current.virtualGearIndex, delta)
+        if (nextGear == current.virtualGearIndex) return
+        _raceSnapshot.update { it.copy(virtualGearIndex = nextGear) }
+        soundtrackEngine.triggerShiftClick()
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            val gearOffset = VirtualDrivetrain.ftmsGradeOffsetPercent(nextGear)
+            bleManager.updateSimulatedIncline(current.playerGradePercent + gearOffset, forceSend = true)
+        }
+    }
+
+    fun cycleSoundtrackTheme() {
+        val next = soundtrackEngine.cycleTheme()
+        _statusMessage.value = "Music Theme: ${next.displayName}"
+    }
+
+    fun retryPendingStravaUploads() {
+        val items = stravaQueue.pendingUploads.value
+        if (items.isEmpty()) return
+        if (!stravaState.value.isConnected) {
+            _statusMessage.value = "Connect Strava first to sync ${items.size} queued workout(s)."
+            return
+        }
+        viewModelScope.launch {
+            var synced = 0
+            for (item in items) {
+                val tcx = stravaQueue.readTcxXml(item) ?: run {
+                    stravaQueue.remove(item.id)
+                    continue
+                }
+                val res = stravaManager.uploadTcxWorkout(tcx, item.title, item.description)
+                if (res.isSuccess) {
+                    stravaQueue.remove(item.id)
+                    synced++
+                }
+            }
+            if (synced > 0) {
+                _statusMessage.value = "Synced $synced queued workout${if (synced > 1) "s" else ""} to Strava!"
+            }
+        }
     }
 
     fun selectLap(lap: StandardLap) {
@@ -624,7 +783,7 @@ class WattLoopViewModel(
                 "📊 P${snap.playerRank}/${snap.riders.size}$modeExtra • ${snap.avgPlayerWatts}W avg • " +
                     "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max$hrExtra"
             )
-            append("Recorded on WattLoop v1.8")
+            append("Recorded on WattLoop v1.9")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
@@ -646,10 +805,13 @@ class WattLoopViewModel(
             _stravaUploadedForRace.value = true
             _stravaUploadFeedback.value = "Uploaded to Strava ✓"
             _statusMessage.value = "Workout uploaded to Strava!"
+            AnalyticsTracker.logStravaUpload(mode = "race", success = true)
         }.onFailure { err ->
-            val msg = err.message ?: "Strava upload failed."
+            stravaQueue.enqueue(title = title, description = desc, tcxXml = tcxXml)
+            val msg = "Offline/Error — saved to Strava Queue (will auto-sync when online)."
             _stravaUploadFeedback.value = msg
             _statusMessage.value = msg
+            AnalyticsTracker.logStravaUpload(mode = "race", success = false)
         }
     }
 
@@ -681,13 +843,20 @@ class WattLoopViewModel(
         val circuit = _previewCircuit.value
         val mode = _selectedRaceMode.value
         val profile = riderProfile.value
+        val pbRecord = if (!mode.isFreeRide) {
+            topRecords.value
+                .filter { it.raceMode == mode.name && it.biomeName.contains(circuit.lap.displayName, ignoreCase = true) }
+                .minByOrNull { it.finishTimeMs }
+        } else null
         val initial = RaceEngine.createInitialRace(
             circuit = circuit,
             raceMode = mode,
             playerProfile = profile,
             isHandicapEnabled = _isHandicapEnabled.value,
             isChaseCam = _isChaseCam.value,
-            isSteeringEnabled = _isSteeringEnabled.value
+            isSteeringEnabled = _isSteeringEnabled.value,
+            personalBestTimeMs = pbRecord?.finishTimeMs,
+            personalBestAvgWatts = pbRecord?.avgWatts
         ).copy(
             isRunning = true,
             isVoiceMuted = voiceManager.isMuted.value,
@@ -738,6 +907,7 @@ class WattLoopViewModel(
         hrAccum = 0L
         hrTickCount = 0L
         recordSavedForCurrentRace = false
+        raceAnalyticsEndLogged = false
         lastCloudSyncElapsedMs = -2000L
         raceStartEpochMs = System.currentTimeMillis()
         workoutTrackpoints.clear()
@@ -747,6 +917,12 @@ class WattLoopViewModel(
 
         _raceSnapshot.value = initialSnapshot
         _currentScreen.value = AppScreen.RACE
+
+        AnalyticsTracker.logActivityStarted(
+            mode = raceAnalyticsMode(initialSnapshot),
+            subMode = initialSnapshot.raceMode.name,
+            usedBleTrainer = isBlePowerConnected()
+        )
 
         bleManager.updateSimulatedIncline(initialSnapshot.playerGradePercent, forceSend = true)
 
@@ -882,8 +1058,28 @@ class WattLoopViewModel(
                 }
                 soundtrackEngine.setCrowdIntensity(crowdIntensity)
 
+                // Crowd Cheering or Jeering at Finish Line and Sprint/KOM Checkpoints
+                val scoredPointsNow = snapWithVoice.player.points > snap.player.points ||
+                    snapWithVoice.player.komPoints > snap.player.komPoints
+                val checkpointPassedWithoutScore = !scoredPointsNow && (
+                    snapWithVoice.lapSprintPlacements.size > snap.lapSprintPlacements.size ||
+                        snapWithVoice.summitPlacements.size > snap.summitPlacements.size
+                    )
+                if (scoredPointsNow) {
+                    soundtrackEngine.triggerCrowdCheer()
+                } else if (checkpointPassedWithoutScore) {
+                    soundtrackEngine.triggerCrowdJeer()
+                } else if (snapWithVoice.isFinished && !snap.isFinished) {
+                    if (snapWithVoice.playerRank <= 3) {
+                        soundtrackEngine.triggerCrowdCheer()
+                    } else {
+                        soundtrackEngine.triggerCrowdJeer()
+                    }
+                }
+
                 if (isBleConnected) {
-                    bleManager.updateSimulatedIncline(snapWithVoice.playerGradePercent)
+                    val gearOffset = VirtualDrivetrain.ftmsGradeOffsetPercent(snapWithVoice.virtualGearIndex)
+                    bleManager.updateSimulatedIncline(snapWithVoice.playerGradePercent + gearOffset)
                 }
 
                 if (roomCode != null && (snapWithVoice.isFinished || snapWithVoice.elapsedMs - lastCloudSyncElapsedMs >= 1000L)) {
@@ -924,6 +1120,12 @@ class WattLoopViewModel(
         val initial = RampTestEngine.createInitial()
         _rampTestState.value = initial
         _currentScreen.value = AppScreen.RAMP_TEST
+        rampAnalyticsEndLogged = false
+        AnalyticsTracker.logActivityStarted(
+            mode = "ramp_test",
+            subMode = "FTP_RAMP_TEST",
+            usedBleTrainer = isBlePowerConnected()
+        )
 
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             bleManager.setTargetPowerWatts(initial.targetWatts)
@@ -979,6 +1181,17 @@ class WattLoopViewModel(
                     bleManager.setTargetPowerWatts(next.targetWatts)
                 }
                 if (next.isFinished) {
+                    if (!rampAnalyticsEndLogged) {
+                        rampAnalyticsEndLogged = true
+                        AnalyticsTracker.logActivityEnded(
+                            mode = "ramp_test",
+                            subMode = "FTP_RAMP_TEST",
+                            durationSec = next.elapsedSeconds.toLong(),
+                            completed = true,
+                            usedBleTrainer = isBleConnected,
+                            avgWatts = next.best1MinAvgWatts
+                        )
+                    }
                     if (isBleConnected) {
                         bleManager.updateSimulatedIncline(0f, forceSend = true)
                     }
@@ -990,7 +1203,19 @@ class WattLoopViewModel(
 
     fun finishRampTestNow() {
         rampLoopJob?.cancel()
-        _rampTestState.update { RampTestEngine.finish(it) }
+        val finished = RampTestEngine.finish(_rampTestState.value)
+        _rampTestState.value = finished
+        if (!rampAnalyticsEndLogged) {
+            rampAnalyticsEndLogged = true
+            AnalyticsTracker.logActivityEnded(
+                mode = "ramp_test",
+                subMode = "FTP_RAMP_TEST",
+                durationSec = finished.elapsedSeconds.toLong(),
+                completed = true,
+                usedBleTrainer = isBlePowerConnected(),
+                avgWatts = finished.best1MinAvgWatts
+            )
+        }
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             bleManager.updateSimulatedIncline(0f, forceSend = true)
         }
@@ -998,6 +1223,18 @@ class WattLoopViewModel(
 
     fun saveRampTestFtpAndExit(ftpWatts: Int) {
         rampLoopJob?.cancel()
+        if (!rampAnalyticsEndLogged) {
+            rampAnalyticsEndLogged = true
+            val state = _rampTestState.value
+            AnalyticsTracker.logActivityEnded(
+                mode = "ramp_test",
+                subMode = "FTP_RAMP_TEST",
+                durationSec = state.elapsedSeconds.toLong(),
+                completed = true,
+                usedBleTrainer = isBlePowerConnected(),
+                avgWatts = state.best1MinAvgWatts
+            )
+        }
         viewModelScope.launch {
             profileStore.updateFtp(ftpWatts)
             val updated = riderProfile.value.copy(ftpWatts = ftpWatts)
@@ -1011,6 +1248,18 @@ class WattLoopViewModel(
 
     fun exitRampTest() {
         rampLoopJob?.cancel()
+        if (!rampAnalyticsEndLogged && _currentScreen.value == AppScreen.RAMP_TEST) {
+            rampAnalyticsEndLogged = true
+            val state = _rampTestState.value
+            AnalyticsTracker.logActivityEnded(
+                mode = "ramp_test",
+                subMode = "FTP_RAMP_TEST",
+                durationSec = state.elapsedSeconds.toLong(),
+                completed = state.isFinished,
+                usedBleTrainer = isBlePowerConnected(),
+                avgWatts = state.best1MinAvgWatts
+            )
+        }
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             bleManager.updateSimulatedIncline(0f, forceSend = true)
         }
@@ -1019,6 +1268,17 @@ class WattLoopViewModel(
 
     private fun saveRaceRecord(snapshot: RaceSnapshot, usedBle: Boolean) {
         val finishTimeMs = (snapshot.player.finishTimeMs ?: snapshot.elapsedMs).coerceAtLeast(1L)
+        if (!raceAnalyticsEndLogged) {
+            raceAnalyticsEndLogged = true
+            AnalyticsTracker.logActivityEnded(
+                mode = raceAnalyticsMode(snapshot),
+                subMode = snapshot.raceMode.name,
+                durationSec = finishTimeMs / 1000L,
+                completed = true,
+                usedBleTrainer = usedBle,
+                avgWatts = snapshot.avgPlayerWatts
+            )
+        }
         val profile = riderProfile.value
         val comment = RaceCommentary.generate(
             snapshot = snapshot,
@@ -1087,6 +1347,7 @@ class WattLoopViewModel(
             val res = cloudRepo.createLeague(name, riderProfile.value)
             _cloudBusy.value = false
             res.onSuccess { code ->
+                AnalyticsTracker.logLeagueAction("create")
                 _statusMessage.value = "Created league! Share join code: $code"
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Could not create league."
@@ -1100,6 +1361,7 @@ class WattLoopViewModel(
             val res = cloudRepo.joinLeague(code, riderProfile.value)
             _cloudBusy.value = false
             res.onSuccess { cleanCode ->
+                AnalyticsTracker.logLeagueAction("join")
                 _statusMessage.value = "Joined league $cleanCode!"
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Could not join league."
@@ -1126,6 +1388,7 @@ class WattLoopViewModel(
             val res = cloudRepo.joinOrCreateFeaturedLeague(joinCode, leagueName, riderProfile.value)
             _cloudBusy.value = false
             res.onSuccess { cleanCode ->
+                AnalyticsTracker.logLeagueAction("join_featured")
                 _statusMessage.value = "Request approved — joined $leagueName ($cleanCode)!"
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Could not join $leagueName."
@@ -1160,6 +1423,7 @@ class WattLoopViewModel(
             res.onSuccess { code ->
                 onlineRoomStartedKey = null
                 _activeRoomCode.value = code
+                AnalyticsTracker.logGroupRoomAction("create")
                 _statusMessage.value = "Room $code ready (up to 5 riders)!"
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Could not create group room."
@@ -1175,6 +1439,7 @@ class WattLoopViewModel(
             res.onSuccess { cleanCode ->
                 onlineRoomStartedKey = null
                 _activeRoomCode.value = cleanCode
+                AnalyticsTracker.logGroupRoomAction("join")
                 _statusMessage.value = "Joined group race room $cleanCode!"
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Could not join room."
@@ -1199,7 +1464,9 @@ class WattLoopViewModel(
             _cloudBusy.value = true
             val res = cloudRepo.startRaceRoom(room.roomCode)
             _cloudBusy.value = false
-            res.onFailure { err ->
+            res.onSuccess {
+                AnalyticsTracker.logGroupRoomAction("start_race")
+            }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Failed to start group race."
             }
         }
@@ -1272,6 +1539,7 @@ class WattLoopViewModel(
             _isGeneratingAiWorkout.value = false
             _aiBuilderMessage.value = res.note
             _pendingDraftWorkout.value = res.workout
+            AnalyticsTracker.logAiWorkoutGenerated()
         }
     }
 
@@ -1303,11 +1571,18 @@ class WattLoopViewModel(
         val initial = TrainingEngine.createSession(workout, riderProfile.value.ftpWatts)
         _trainingState.value = initial
         _currentScreen.value = AppScreen.TRAINING_SESSION
+        trainingAnalyticsEndLogged = false
         trainingStartEpochMs = System.currentTimeMillis()
         trainingTrackpoints.clear()
         _stravaUploadedForRace.value = false
         _stravaUploadFeedback.value = null
         pendingTrainingStravaUploadAfterAuth = false
+
+        AnalyticsTracker.logActivityStarted(
+            mode = "training",
+            subMode = workout.category.ifBlank { workout.title },
+            usedBleTrainer = isBlePowerConnected()
+        )
 
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             bleManager.setTargetPowerWatts(initial.targetWatts)
@@ -1384,6 +1659,17 @@ class WattLoopViewModel(
                 }
 
                 if (next.isFinished) {
+                    if (!trainingAnalyticsEndLogged) {
+                        trainingAnalyticsEndLogged = true
+                        AnalyticsTracker.logActivityEnded(
+                            mode = "training",
+                            subMode = next.workout.category.ifBlank { next.workout.title },
+                            durationSec = next.elapsedSeconds.toLong(),
+                            completed = true,
+                            usedBleTrainer = isPowerConnected,
+                            avgWatts = next.avgWatts
+                        )
+                    }
                     if (isTrainerConnected) {
                         bleManager.updateSimulatedIncline(0f, forceSend = true)
                     }
@@ -1431,7 +1717,19 @@ class WattLoopViewModel(
 
     fun finishTrainingEarly() {
         trainingLoopJob?.cancel()
-        _trainingState.update { TrainingEngine.finish(it) }
+        val finished = TrainingEngine.finish(_trainingState.value)
+        _trainingState.value = finished
+        if (!trainingAnalyticsEndLogged) {
+            trainingAnalyticsEndLogged = true
+            AnalyticsTracker.logActivityEnded(
+                mode = "training",
+                subMode = finished.workout.category.ifBlank { finished.workout.title },
+                durationSec = finished.elapsedSeconds.toLong(),
+                completed = false,
+                usedBleTrainer = isBlePowerConnected(),
+                avgWatts = finished.avgWatts
+            )
+        }
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             bleManager.updateSimulatedIncline(0f, forceSend = true)
         }
@@ -1439,6 +1737,18 @@ class WattLoopViewModel(
 
     fun exitTrainingSession() {
         trainingLoopJob?.cancel()
+        if (!trainingAnalyticsEndLogged && _currentScreen.value == AppScreen.TRAINING_SESSION) {
+            trainingAnalyticsEndLogged = true
+            val state = _trainingState.value
+            AnalyticsTracker.logActivityEnded(
+                mode = "training",
+                subMode = state.workout.category.ifBlank { state.workout.title },
+                durationSec = state.elapsedSeconds.toLong(),
+                completed = state.isFinished,
+                usedBleTrainer = isBlePowerConnected(),
+                avgWatts = state.avgWatts
+            )
+        }
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             bleManager.updateSimulatedIncline(0f, forceSend = true)
         }
@@ -1473,7 +1783,7 @@ class WattLoopViewModel(
             }
             appendLine()
             appendLine("📊 ${session.avgWatts}W avg • ${session.avgCadenceRpm} RPM • ${"%.2f".format(session.distanceMeters / 1000f)} km$hrExtra")
-            append("Recorded on WattLoop v1.8")
+            append("Recorded on WattLoop v1.9")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
@@ -1495,15 +1805,29 @@ class WattLoopViewModel(
             _stravaUploadedForRace.value = true
             _stravaUploadFeedback.value = msg
             _statusMessage.value = msg
+            AnalyticsTracker.logStravaUpload(mode = "training", success = true)
         }.onFailure { err ->
             val msg = err.message ?: "Strava upload failed."
             _stravaUploadFeedback.value = msg
             _statusMessage.value = msg
+            AnalyticsTracker.logStravaUpload(mode = "training", success = false)
         }
     }
 
     fun exitToPaddock() {
         raceLoopJob?.cancel()
+        if (!raceAnalyticsEndLogged && _currentScreen.value == AppScreen.RACE) {
+            raceAnalyticsEndLogged = true
+            val snap = _raceSnapshot.value
+            AnalyticsTracker.logActivityEnded(
+                mode = raceAnalyticsMode(snap),
+                subMode = snap.raceMode.name,
+                durationSec = snap.elapsedMs / 1000L,
+                completed = snap.isFinished,
+                usedBleTrainer = isBlePowerConnected(),
+                avgWatts = snap.avgPlayerWatts
+            )
+        }
         voiceManager.stopVoiceChat()
         soundtrackEngine.stop()
         steeringManager.stop()

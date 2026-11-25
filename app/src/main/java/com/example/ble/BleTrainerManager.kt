@@ -25,8 +25,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,11 +50,16 @@ class BleTrainerManager(
     private val _uiState = MutableStateFlow(BleUiState())
     val uiState: StateFlow<BleUiState> = _uiState.asStateFlow()
 
+    private val _shiftEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val shiftEvents: SharedFlow<Int> = _shiftEvents.asSharedFlow()
+
     private var scanner: BluetoothLeScanner? = null
     private var scanTimeoutJob: Job? = null
     private var gatt: BluetoothGatt? = null
     private var hrmGatt: BluetoothGatt? = null
     private var auxSensorGatt: BluetoothGatt? = null
+    private var shifterGatt: BluetoothGatt? = null
+    private var lastShifterEventMs = 0L
     private var controlPointChar: BluetoothGattCharacteristic? = null
 
     private sealed class GattOp {
@@ -147,7 +155,9 @@ class BleTrainerManager(
             ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.FTMS_SERVICE)).build(),
             ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.CSC_SERVICE)).build(),
             ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.CPS_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.HEART_RATE_SERVICE)).build()
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.HEART_RATE_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.ZWIFT_CLICK_SERVICE)).build(),
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.BLE_HID_SERVICE)).build()
         )
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -205,18 +215,30 @@ class BleTrainerManager(
             val hasCps = uuids.contains(ParcelUuid(FtmsUuids.CPS_SERVICE))
             val hasHrm = uuids.contains(ParcelUuid(FtmsUuids.HEART_RATE_SERVICE))
             val devName = (record?.deviceName ?: device.name).orEmpty().trim()
+            val lowerName = devName.lowercase()
+            val hasShifter = uuids.contains(ParcelUuid(FtmsUuids.ZWIFT_CLICK_SERVICE)) ||
+                (uuids.contains(ParcelUuid(FtmsUuids.BLE_HID_SERVICE)) &&
+                    (lowerName.contains("click") || lowerName.contains("play") || lowerName.contains("shift") || lowerName.contains("zwift") || lowerName.contains("remote") || lowerName.contains("gamepad"))) ||
+                lowerName.contains("zwift click") || lowerName.contains("zwift play")
 
-            // Strictly show only cycling trainers/power/cadence sensors and Heart Rate Monitors
-            if (!hasFtms && !hasCsc && !hasCps && !hasHrm) return
+            // Strictly show only cycling trainers/power/cadence sensors, HRMs, and BLE shifters
+            if (!hasFtms && !hasCsc && !hasCps && !hasHrm && !hasShifter) return
 
             val entry = ScannedTrainerDevice(
-                name = devName.ifBlank { if (hasHrm) "BLE Heart Rate Monitor" else "BLE Cycling Sensor" },
+                name = devName.ifBlank {
+                    when {
+                        hasShifter -> "BLE Shifter"
+                        hasHrm -> "BLE Heart Rate Monitor"
+                        else -> "BLE Cycling Sensor"
+                    }
+                },
                 address = device.address,
                 rssi = result.rssi,
                 supportsFtms = hasFtms,
                 supportsCsc = hasCsc,
                 supportsCps = hasCps,
                 supportsHrm = hasHrm,
+                supportsShifter = hasShifter,
                 device = device
             )
 
@@ -252,6 +274,12 @@ class BleTrainerManager(
     fun connect(scanned: ScannedTrainerDevice) {
         if (!hasBlePermissions()) return
         stopScan()
+
+        // If user taps a BLE shifter (Zwift Click / Play / BLE remote), connect it on the dedicated Shifter GATT slot
+        if (scanned.supportsShifter && !scanned.supportsFtms && !scanned.supportsCsc && !scanned.supportsCps) {
+            connectShifter(scanned)
+            return
+        }
 
         // If user taps an HRM-only peripheral, connect it on the dedicated HRM GATT slot
         if (scanned.supportsHrm && !scanned.supportsFtms && !scanned.supportsCsc && !scanned.supportsCps) {
@@ -335,11 +363,38 @@ class BleTrainerManager(
         auxSensorGatt = device.connectGatt(context, false, auxGattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
+    /**
+     * Connects a dedicated BLE Shifter (Zwift Click / Play or BLE HID remote) on Slot 4
+     * to shift virtual gears up/down without interfering with Trainer, HRM, or Aux Power.
+     */
+    @SuppressLint("MissingPermission")
+    fun connectShifter(scanned: ScannedTrainerDevice) {
+        if (!hasBlePermissions()) return
+        stopScan()
+        disconnectShifter()
+
+        val device: BluetoothDevice = scanned.device
+            ?: bluetoothAdapter?.getRemoteDevice(scanned.address)
+            ?: return
+
+        _uiState.update {
+            it.copy(
+                shifterConnectionState = BleConnectionState.CONNECTING,
+                connectedShifterName = scanned.name,
+                connectedShifterAddress = scanned.address,
+                statusMessage = "Connecting shifter ${scanned.name}..."
+            )
+        }
+
+        shifterGatt = device.connectGatt(context, false, shifterGattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
     @SuppressLint("MissingPermission")
     fun disconnect() {
         disconnectTrainerOnly()
         disconnectHrm()
         disconnectAuxSensor()
+        disconnectShifter()
     }
 
     @SuppressLint("MissingPermission")
@@ -437,6 +492,155 @@ class BleTrainerManager(
                 connectedAuxName = null,
                 connectedAuxAddress = null
             )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun disconnectShifter() {
+        shifterGatt?.let { active ->
+            if (hasBlePermissions()) {
+                try {
+                    active.disconnect()
+                    active.close()
+                } catch (e: Exception) {
+                    Log.w(tag, "disconnectShifter error: ${e.message}")
+                }
+            }
+        }
+        shifterGatt = null
+
+        _uiState.update {
+            it.copy(
+                shifterConnectionState = BleConnectionState.DISCONNECTED,
+                connectedShifterName = null,
+                connectedShifterAddress = null
+            )
+        }
+    }
+
+    private val shifterGattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                _uiState.update {
+                    it.copy(
+                        shifterConnectionState = BleConnectionState.CONNECTED,
+                        statusMessage = "BLE Shifter connected (${it.connectedShifterName ?: "Shifter"})"
+                    )
+                }
+                g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                disconnectShifter()
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) return
+
+            // 1. Zwift Click / Play custom GATT service
+            val zwiftSvc = g.getService(FtmsUuids.ZWIFT_CLICK_SERVICE)
+            if (zwiftSvc != null) {
+                val notifyChar = zwiftSvc.getCharacteristic(FtmsUuids.ZWIFT_CLICK_NOTIFY_CHAR)
+                if (notifyChar != null) {
+                    g.setCharacteristicNotification(notifyChar, true)
+                    notifyChar.getDescriptor(FtmsUuids.CCC_DESCRIPTOR)?.let { desc ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            desc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            @Suppress("DEPRECATION")
+                            g.writeDescriptor(desc)
+                        }
+                    }
+                }
+                // Send Zwift Click "RideOn" handshake to wake button notifications
+                val writeChar = zwiftSvc.getCharacteristic(FtmsUuids.ZWIFT_CLICK_WRITE_CHAR)
+                if (writeChar != null) {
+                    val handshake = "RideOn".toByteArray(Charsets.US_ASCII)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        g.writeCharacteristic(writeChar, handshake, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        writeChar.value = handshake
+                        @Suppress("DEPRECATION")
+                        g.writeCharacteristic(writeChar)
+                    }
+                }
+                return
+            }
+
+            // 2. Fallback: BLE HID Report characteristics
+            val hidSvc = g.getService(FtmsUuids.BLE_HID_SERVICE)
+            hidSvc?.characteristics
+                ?.filter { it.uuid == FtmsUuids.BLE_HID_REPORT_CHAR }
+                ?.forEach { reportChar ->
+                    g.setCharacteristicNotification(reportChar, true)
+                    reportChar.getDescriptor(FtmsUuids.CCC_DESCRIPTOR)?.let { desc ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            g.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            desc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            @Suppress("DEPRECATION")
+                            g.writeDescriptor(desc)
+                        }
+                    }
+                }
+        }
+
+        @Deprecated("Deprecated in API 33")
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            val data = characteristic.value ?: return
+            handleShifterBytes(data)
+        }
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            handleShifterBytes(value)
+        }
+    }
+
+    internal fun handleShifterBytes(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastShifterEventMs < 160L) return // debounce
+
+        val delta = decodeShifterDelta(bytes)
+        if (delta != 0) {
+            lastShifterEventMs = now
+            _shiftEvents.tryEmit(delta)
+        }
+    }
+
+    companion object {
+        /**
+         * Decodes Zwift Click (opcode 0x37 protobuf button state: field 1 = plus, field 2 = minus)
+         * and generic 1-2 byte BLE HID shifter packets into +1 (shift up), -1 (shift down), or 0.
+         */
+        fun decodeShifterDelta(bytes: ByteArray): Int {
+            if (bytes.isEmpty()) return 0
+            // Zwift Click button state notification starts with 0x37
+            if (bytes[0] == 0x37.toByte() && bytes.size >= 5) {
+                val plusState = bytes[2].toInt() and 0xFF
+                val minusState = bytes[4].toInt() and 0xFF
+                // Zwift Click uses 0x00 for pressed, 0x01 for released
+                if (plusState == 0 && minusState != 0) return +1
+                if (minusState == 0 && plusState != 0) return -1
+                return 0
+            }
+            // Generic BLE HID / 2-button shifter report
+            val b0 = bytes[0].toInt() and 0xFF
+            return when (b0) {
+                0x01, 0x2E, 0x52, 0xE9 -> +1 // Up / Plus / Vol+
+                0x02, 0x2D, 0x51, 0xEA -> -1 // Down / Minus / Vol-
+                else -> 0
+            }
         }
     }
 

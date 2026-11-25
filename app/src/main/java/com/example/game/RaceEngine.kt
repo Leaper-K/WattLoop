@@ -9,6 +9,7 @@ import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.CoralClimb
 import com.example.ui.theme.MintSprint
 import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.SunGold
 import com.example.ui.theme.Tangerine
 import com.example.ui.theme.VoltLime
 import kotlin.math.PI
@@ -64,7 +65,8 @@ data class RiderState(
     val climbBias: Float = 1.0f,
     val sprintBias: Float = 1.0f,
     val phaseSeed: Float = 0f,
-    val energyBank: Float = 1.0f
+    val energyBank: Float = 1.0f,
+    val pbTargetSpeedMps: Float = 0f
 ) {
     val speedKmh: Float get() = speedMps * 3.6f
 }
@@ -87,6 +89,7 @@ data class RaceSnapshot(
     val isSteeringEnabled: Boolean = false,
     val playerSteerNormalized: Float = 0f,
     val playerBoostRemainingSec: Float = 0f,
+    val virtualGearIndex: Int = VirtualDrivetrain.DEFAULT_GEAR_INDEX,
     val isVoiceMuted: Boolean = false,
     val isVoiceSpeaking: Boolean = false,
     val activeBannerText: String? = null,
@@ -133,7 +136,9 @@ object RaceEngine {
         playerProfile: RiderProfile = RiderProfile(),
         isHandicapEnabled: Boolean = false,
         isChaseCam: Boolean = true,
-        isSteeringEnabled: Boolean = false
+        isSteeringEnabled: Boolean = false,
+        personalBestTimeMs: Long? = null,
+        personalBestAvgWatts: Int? = null
     ): RaceSnapshot {
         val playerFtp = playerProfile.ftpWatts.coerceIn(80, 550).toFloat()
 
@@ -272,6 +277,26 @@ object RaceEngine {
             )
         }
 
+        val finalRiders = if (personalBestTimeMs != null && personalBestTimeMs > 1000L && !raceMode.isFreeRide) {
+            val pbSpeed = (raceMode.targetDistanceMeters / (personalBestTimeMs / 1000f)).coerceIn(4f, 22f)
+            riders + RiderState(
+                id = 99,
+                name = "PB Ghost (${formatRaceTime(personalBestTimeMs)})",
+                shortCode = "PR",
+                isPlayer = false,
+                isGhost = true,
+                jerseyColor = SunGold,
+                helmetColor = Color.White,
+                distanceMeters = 0f,
+                lateralOffsetMeters = 2.6f,
+                targetLateralOffset = 2.6f,
+                baseFtpWatts = (personalBestAvgWatts ?: playerFtp.toInt()).toFloat(),
+                pbTargetSpeedMps = pbSpeed
+            )
+        } else {
+            riders
+        }
+
         return RaceSnapshot(
             circuit = circuit,
             raceMode = raceMode,
@@ -281,8 +306,8 @@ object RaceEngine {
             isHandicapEnabled = isHandicapEnabled,
             isChaseCam = isChaseCam,
             isSteeringEnabled = isSteeringEnabled,
-            riders = riders,
-            standings = computeStandings(riders, raceMode),
+            riders = finalRiders,
+            standings = computeStandings(finalRiders, raceMode),
             isRunning = false
         )
     }
@@ -449,6 +474,29 @@ object RaceEngine {
                     distanceMeters = nextDist,
                     leanAngleDeg = newLean,
                     crankPhaseRad = newCrank
+                )
+            } else if (rider.isGhost && rider.pbTargetSpeedMps > 0f) {
+                // Personal Best Ghost: paces smoothly to your exact PR finish time
+                val trackSample = circuit.sampleAtDistance(rider.distanceMeters)
+                val gradeMod = (1f - trackSample.gradePercent * 0.015f).coerceIn(0.78f, 1.18f)
+                val nextSpeedMps = (rider.pbTargetSpeedMps * gradeMod).coerceIn(3f, 23f)
+                val nextDist = rider.distanceMeters + nextSpeedMps * dt
+                val didFinish = nextDist >= targetDist
+                val clampedDist = if (didFinish) targetDist else nextDist
+                val rawLean = (trackSample.curvature * nextSpeedMps * nextSpeedMps * 2.8f).coerceIn(-28f, 28f)
+                val newLean = rider.leanAngleDeg + (rawLean - rider.leanAngleDeg) * (dt * 6f)
+                val crankOmega = (88f / 60f) * (2f * PI.toFloat())
+                val newCrank = (rider.crankPhaseRad + crankOmega * dt) % (2f * PI.toFloat())
+                rider.copy(
+                    distanceMeters = clampedDist,
+                    speedMps = nextSpeedMps,
+                    powerWatts = rider.baseFtpWatts.toInt(),
+                    effectiveWatts = rider.baseFtpWatts.toInt(),
+                    cadenceRpm = 88,
+                    leanAngleDeg = newLean,
+                    crankPhaseRad = newCrank,
+                    finished = didFinish,
+                    finishTimeMs = if (didFinish) newElapsedMs else null
                 )
             } else {
                 val trackSample = circuit.sampleAtDistance(rider.distanceMeters)

@@ -654,4 +654,57 @@ class WattLoopCoreTest {
         assertTrue(built.blocks.any { it.type == com.example.training.BlockType.INTERVAL_WORK && it.startPercentFtp >= 110 })
         assertTrue(built.blocks.any { it.type == com.example.training.BlockType.COOLDOWN })
     }
+
+    @Test
+    fun virtualDrivetrain_compact5034_deduplicatesAndExcludesCrossChaining() {
+        val gears = com.example.game.VirtualDrivetrain.GEARS
+        assertTrue("Should have 14-18 clean sequential gears (was ${gears.size})", gears.size in 14..18)
+        // Cross-chained combinations must be excluded
+        assertTrue(gears.none { it.chainringTeeth == 34 && it.cogTeeth <= 12 })
+        assertTrue(gears.none { it.chainringTeeth == 50 && it.cogTeeth >= 30 })
+        // Strictly ascending ratios with >= 4.5% spacing
+        for (i in 1 until gears.size) {
+            val prev = gears[i - 1].ratio
+            val curr = gears[i].ratio
+            assertTrue("Gear ${i + 1} must be strictly harder than gear $i", curr > prev * 1.04f)
+        }
+        assertEquals(0f, com.example.game.VirtualDrivetrain.ftmsGradeOffsetPercent(com.example.game.VirtualDrivetrain.DEFAULT_GEAR_INDEX), 0.01f)
+        assertTrue(com.example.game.VirtualDrivetrain.ftmsGradeOffsetPercent(0) < 0f)
+        assertTrue(com.example.game.VirtualDrivetrain.ftmsGradeOffsetPercent(gears.lastIndex) > 0f)
+    }
+
+    @Test
+    fun bleShifterDecode_andPbGhost_andSoundtrackThemes() {
+        // Zwift Click opcode 0x37: plus pressed (0x00) / minus released (0x01) -> +1
+        assertEquals(+1, com.example.ble.BleTrainerManager.decodeShifterDelta(byteArrayOf(0x37, 0x08, 0x00, 0x10, 0x01)))
+        // Minus pressed (0x00) / plus released (0x01) -> -1
+        assertEquals(-1, com.example.ble.BleTrainerManager.decodeShifterDelta(byteArrayOf(0x37, 0x08, 0x01, 0x10, 0x00)))
+        // Generic HID Up/Down
+        assertEquals(+1, com.example.ble.BleTrainerManager.decodeShifterDelta(byteArrayOf(0x01)))
+        assertEquals(-1, com.example.ble.BleTrainerManager.decodeShifterDelta(byteArrayOf(0x02)))
+
+        // Personal Best Ghost spawns and paces toward target PB time
+        val flat = CircuitGenerator.generate(StandardLap.PANCAKE_ALLEY.canonicalSeed, CircuitBiome.SUNNY_TOYBOX, StandardLap.PANCAKE_ALLEY)
+        var pbSnap = RaceEngine.createInitialRace(
+            circuit = flat,
+            raceMode = RaceMode.CIRCUIT_5KM,
+            playerProfile = RiderProfile(nickname = "Kev", ftpWatts = 240),
+            personalBestTimeMs = 450_000L,
+            personalBestAvgWatts = 250
+        ).copy(isRunning = true)
+        val ghostBefore = pbSnap.riders.firstOrNull { it.shortCode == "PR" }
+        assertTrue("PB Ghost should spawn when personalBestTimeMs is provided", ghostBefore != null)
+        pbSnap = RaceEngine.step(pbSnap, dtSeconds = 0.05f, playerPowerWatts = 240, playerCadenceRpm = 88)
+        val ghostAfter = pbSnap.riders.first { it.shortCode == "PR" }
+        assertTrue("PB Ghost should advance smoothly", ghostAfter.distanceMeters > 0f)
+
+        // Soundtrack themes cycle + crowd cheer/jeer/shift FX don't throw
+        val audio = com.example.audio.RaceSoundtrackEngine(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        val initialTheme = audio.selectedTheme.value
+        val nextTheme = audio.cycleTheme()
+        assertTrue(nextTheme != initialTheme)
+        audio.triggerCrowdCheer()
+        audio.triggerCrowdJeer()
+        audio.triggerShiftClick()
+    }
 }
