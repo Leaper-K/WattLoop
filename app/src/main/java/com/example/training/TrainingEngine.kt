@@ -11,6 +11,7 @@ data class TrainingSessionState(
     val isFinished: Boolean = false,
     val isErgEnabled: Boolean = true,
     val ergBiasPercent: Int = 100,
+    val manualResistanceLevel: Float = 6.0f,
     val elapsedSeconds: Int = 0,
     val currentBlockIndex: Int = 0,
     val blockElapsedSeconds: Int = 0,
@@ -25,6 +26,7 @@ data class TrainingSessionState(
     val maxHrBpm: Int = 0,
     val distanceMeters: Float = 0f,
     val speedKmh: Float = 0f,
+    val avgSpeedKmh: Float = 0f,
     val wattsAccumulator: Long = 0L,
     val cadenceAccumulator: Long = 0L,
     val hrAccumulator: Long = 0L,
@@ -118,6 +120,7 @@ object TrainingEngine {
         }
         val nextDist = state.distanceMeters + speedMps
         val nextSpeedKmh = speedMps * 3.6f
+        val nextAvgSpeedKmh = if (nextElapsed > 0) (nextDist / nextElapsed.toFloat()) * 3.6f else 0f
 
         if (nextBlockIdx >= blocks.size) {
             return state.copy(
@@ -136,6 +139,7 @@ object TrainingEngine {
                 maxHrBpm = nextMaxHr,
                 distanceMeters = nextDist,
                 speedKmh = nextSpeedKmh,
+                avgSpeedKmh = nextAvgSpeedKmh,
                 wattsAccumulator = nextWattsAcc,
                 cadenceAccumulator = nextCadAcc,
                 hrAccumulator = nextHrAcc,
@@ -163,6 +167,7 @@ object TrainingEngine {
             maxHrBpm = nextMaxHr,
             distanceMeters = nextDist,
             speedKmh = nextSpeedKmh,
+            avgSpeedKmh = nextAvgSpeedKmh,
             wattsAccumulator = nextWattsAcc,
             cadenceAccumulator = nextCadAcc,
             hrAccumulator = nextHrAcc,
@@ -194,6 +199,9 @@ object TrainingEngine {
 
     fun toggleErg(state: TrainingSessionState): TrainingSessionState =
         state.copy(isErgEnabled = !state.isErgEnabled)
+
+    fun adjustManualResistance(state: TrainingSessionState, delta: Float): TrainingSessionState =
+        state.copy(manualResistanceLevel = (state.manualResistanceLevel + delta).coerceIn(1f, 20f))
 
     fun togglePause(state: TrainingSessionState): TrainingSessionState =
         if (state.isFinished) state else state.copy(isPaused = !state.isPaused)

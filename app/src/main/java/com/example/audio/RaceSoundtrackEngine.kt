@@ -58,6 +58,9 @@ class RaceSoundtrackEngine(
     private var crowdIntensity: Float = 0.35f // 0.0f = calm, 1.0f = full roadside frenzy
 
     @Volatile
+    private var isSprintTempoActive: Boolean = false
+
+    @Volatile
     private var cowbellTriggerCount: Int = 0
 
     @Volatile
@@ -111,6 +114,16 @@ class RaceSoundtrackEngine(
     fun setCrowdIntensity(intensity: Float) {
         crowdIntensity = intensity.coerceIn(0f, 1f)
     }
+
+    /**
+     * Activates high-tempo sprint playback (~1.16x BPM boost) during sprint primes,
+     * boost pads, final 1 km, or high-wattage surges.
+     */
+    fun setSprintTempo(active: Boolean) {
+        isSprintTempoActive = active
+    }
+
+    fun isSprintTempo(): Boolean = isSprintTempoActive
 
     fun triggerCowbell() {
         cowbellTriggerCount = 4
@@ -215,7 +228,9 @@ class RaceSoundtrackEngine(
     private fun startAudioStreamLoop() {
         playJob = scope.launch(Dispatchers.IO) {
             val chunk = ShortArray(CHUNK_SIZE)
-            var loopIdx = 0
+            var loopPos = 0.0
+            var completedLoopsOnCurrentTheme = 0
+            var smoothPlaybackRate = 1.0
 
             // Crowd noise filter states (pink/brown noise generator)
             var crowdFilter1 = 0f
@@ -229,9 +244,10 @@ class RaceSoundtrackEngine(
             while (isActive && isRunning) {
                 val enabled = _isAudioEnabled.value
                 val intensity = crowdIntensity
+                val targetRate = if (isSprintTempoActive) 1.16 else 1.0
                 val currentLoop = activeMusicLoop()
                 val loopLen = currentLoop.size
-                if (loopIdx >= loopLen) loopIdx %= loopLen
+                if (loopPos >= loopLen) loopPos %= loopLen.toDouble()
 
                 for (i in 0 until CHUNK_SIZE) {
                     if (!enabled) {
@@ -239,9 +255,24 @@ class RaceSoundtrackEngine(
                         continue
                     }
 
-                    // 1. Music component from active TDF-inspired procedural loop
-                    val musicSample = currentLoop[loopIdx].toFloat()
-                    loopIdx = (loopIdx + 1) % loopLen
+                    // Smoothly glide tempo up/down for sprint surges without clicks
+                    smoothPlaybackRate += (targetRate - smoothPlaybackRate) * 0.0008
+
+                    // 1. Music component with linear interpolation & auto-theme rotation every ~2 min (16 loops)
+                    val idx0 = loopPos.toInt().coerceIn(0, loopLen - 1)
+                    val idx1 = (idx0 + 1) % loopLen
+                    val frac = (loopPos - idx0).toFloat()
+                    val musicSample = currentLoop[idx0] * (1f - frac) + currentLoop[idx1] * frac
+
+                    loopPos += smoothPlaybackRate
+                    if (loopPos >= loopLen) {
+                        loopPos -= loopLen
+                        completedLoopsOnCurrentTheme++
+                        if (completedLoopsOnCurrentTheme >= 16) {
+                            completedLoopsOnCurrentTheme = 0
+                            cycleTheme()
+                        }
+                    }
 
                     // 2. Crowd Cheering Synthesis (roadside cycling fans)
                     lfoPhase += 0.00015f

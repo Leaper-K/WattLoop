@@ -83,11 +83,32 @@ object FtmsProtocol {
     }
 
     /**
-     * Fallback FTMS Opcode 0x04: Set Target Resistance Level (0.1 unit per LSB).
+     * Fallback FTMS Opcode 0x04: Set Target Resistance Level (0.1 unit per LSB, 0.0..20.0 -> 0..200).
      */
     fun buildTargetResistancePacket(level: Float): ByteArray {
-        val raw = (level.coerceIn(0f, 25f) * 10f).roundToInt()
+        val raw = (level.coerceIn(0f, 20f) * 10f).roundToInt().coerceIn(0, 200)
         return byteArrayOf(0x04, (raw and 0xFF).toByte())
+    }
+
+    /**
+     * Parses FTMS Control Point indication [0x80, requestOpcode, resultCode].
+     * Result code 0x01 = Success, 0x02 = OpCode Not Supported, 0x05 = Control Not Permitted.
+     */
+    data class ControlPointResponse(
+        val requestOpcode: Int,
+        val resultCode: Int
+    ) {
+        val isSuccess: Boolean get() = resultCode == 0x01
+        val isNotSupported: Boolean get() = resultCode == 0x02
+        val isControlNotPermitted: Boolean get() = resultCode == 0x05
+    }
+
+    fun parseControlPointResponse(bytes: ByteArray): ControlPointResponse? {
+        if (bytes.size < 3 || (bytes[0].toInt() and 0xFF) != 0x80) return null
+        return ControlPointResponse(
+            requestOpcode = bytes[1].toInt() and 0xFF,
+            resultCode = bytes[2].toInt() and 0xFF
+        )
     }
 
     /**

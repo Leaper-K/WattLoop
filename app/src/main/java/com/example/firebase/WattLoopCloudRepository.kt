@@ -305,6 +305,40 @@ class WattLoopCloudRepository(
         }
     }
 
+    suspend fun syncNicknameToMyLeagues(profile: RiderProfile): Result<Unit> {
+        val path = "leagues"
+        return try {
+            val uid = requireUserId()
+            val cleanName = profile.nickname.trim().ifBlank { "Rider" }.take(20)
+            val querySnap = db.collection("leagues")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            for (doc in querySnap.documents) {
+                val league = doc.toObject(CloudLeague::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: continue
+                val prev = league.standings[uid] ?: continue
+                val updated = prev.copy(
+                    nickname = cleanName,
+                    ftpWatts = profile.ftpWatts.coerceIn(80, 600),
+                    jerseyColor = profile.jerseyColor.name
+                )
+                doc.reference.update(
+                    mapOf(
+                        "standings.$uid" to updated.toMap(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun syncScoreToMyLeagues(
         profile: RiderProfile,
         raceMode: RaceMode,

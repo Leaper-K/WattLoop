@@ -105,8 +105,10 @@ data class RaceSnapshot(
     val isFinished: Boolean = false,
     val playerGradePercent: Float = 0f,
     val playerElevationMeters: Float = 0f,
+    val playerElevationGainMeters: Float = 0f,
     val avgPlayerWatts: Int = 0,
     val avgPlayerCadence: Int = 0,
+    val avgPlayerSpeedKmh: Float = 0f,
     val maxPlayerSpeedKmh: Float = 0f,
     val playerHeartRateBpm: Int = 0,
     val avgPlayerHeartRateBpm: Int = 0,
@@ -297,6 +299,7 @@ object RaceEngine {
             riders
         }
 
+        val startSample = circuit.sampleAtDistance(0f)
         return RaceSnapshot(
             circuit = circuit,
             raceMode = raceMode,
@@ -308,7 +311,9 @@ object RaceEngine {
             isSteeringEnabled = isSteeringEnabled,
             riders = finalRiders,
             standings = computeStandings(finalRiders, raceMode),
-            isRunning = false
+            isRunning = false,
+            playerGradePercent = startSample.gradePercent,
+            playerElevationMeters = startSample.elevationMeters
         )
     }
 
@@ -369,6 +374,8 @@ object RaceEngine {
             }
         }
 
+        val localStartDist = riders.firstOrNull { it.isPlayer }?.distanceMeters ?: 0f
+        val startSample = circuit.sampleAtDistance(localStartDist)
         return RaceSnapshot(
             circuit = circuit,
             raceMode = raceMode,
@@ -380,7 +387,9 @@ object RaceEngine {
             isSteeringEnabled = isSteeringEnabled,
             riders = riders,
             standings = computeStandings(riders, raceMode),
-            isRunning = false
+            isRunning = false,
+            playerGradePercent = startSample.gradePercent,
+            playerElevationMeters = startSample.elevationMeters
         )
     }
 
@@ -796,6 +805,23 @@ object RaceEngine {
         }
         val maxHr = maxOf(snapshot.maxPlayerHeartRateBpm, playerHeartRateBpm)
 
+        val prevElev = if (snapshot.elapsedMs == 0L && snapshot.playerElevationMeters == 0f) {
+            circuit.sampleAtDistance(playerBefore.distanceMeters).elevationMeters
+        } else {
+            snapshot.playerElevationMeters
+        }
+        val elevDelta = playerSample.elevationMeters - prevElev
+        val nextElevGain = if (playerAfter.distanceMeters > playerBefore.distanceMeters && elevDelta > 0f && elevDelta < 8f) {
+            snapshot.playerElevationGainMeters + elevDelta
+        } else {
+            snapshot.playerElevationGainMeters
+        }
+        val avgSpdKmh = if (newElapsedMs >= 200L) {
+            ((playerAfter.distanceMeters / (newElapsedMs / 1000f)) * 3.6f).coerceIn(0f, 90f)
+        } else {
+            snapshot.avgPlayerSpeedKmh
+        }
+
         return snapshot.copy(
             riders = updatedRiders,
             standings = standings,
@@ -804,8 +830,10 @@ object RaceEngine {
             isRunning = !raceDone,
             playerGradePercent = playerSample.gradePercent,
             playerElevationMeters = playerSample.elevationMeters,
+            playerElevationGainMeters = nextElevGain,
             avgPlayerWatts = avgW,
             avgPlayerCadence = avgC,
+            avgPlayerSpeedKmh = avgSpdKmh,
             maxPlayerSpeedKmh = maxOf(snapshot.maxPlayerSpeedKmh, playerAfter.speedKmh),
             playerHeartRateBpm = playerHeartRateBpm,
             avgPlayerHeartRateBpm = avgHr,
@@ -877,12 +905,14 @@ object RaceEngine {
         val updatedRiders = snapshot.riders.map { r ->
             if (r.isPlayer) r.copy(finished = true, finishTimeMs = elapsed) else r
         }
+        val avgSpd = ((snapshot.player.distanceMeters / (elapsed / 1000f)) * 3.6f).coerceIn(0f, 90f)
         return snapshot.copy(
             riders = updatedRiders,
             standings = computeStandings(updatedRiders, snapshot.raceMode),
             isRunning = false,
             isPaused = false,
             isFinished = true,
+            avgPlayerSpeedKmh = avgSpd,
             targetDistanceMeters = snapshot.player.distanceMeters.coerceAtLeast(100f)
         )
     }

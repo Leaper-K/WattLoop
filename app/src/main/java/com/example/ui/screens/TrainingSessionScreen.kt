@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -75,11 +76,13 @@ fun TrainingSessionScreen(
     stravaUploadFeedback: String?,
     onManualEffortChange: (Int) -> Unit,
     onAdjustBias: (Int) -> Unit,
+    onAdjustManualResistance: (Float) -> Unit = {},
     onToggleErg: () -> Unit,
     onSkipBlock: () -> Unit,
     onTogglePause: () -> Unit,
     onFinishEarly: () -> Unit,
     onOpenBleSheet: () -> Unit,
+    onOpenMusicPlayer: () -> Unit = {},
     onUploadToStrava: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -139,12 +142,21 @@ fun TrainingSessionScreen(
                         )
                     }
                 }
-                IconButton(onClick = onOpenBleSheet) {
-                    Icon(
-                        imageVector = if (isAnySensorConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
-                        contentDescription = "Manage BLE sensors",
-                        tint = if (isAnySensorConnected) MintSprint else Color(0xFF94A3B8)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenMusicPlayer) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = "Open music player",
+                            tint = SkyCyan
+                        )
+                    }
+                    IconButton(onClick = onOpenBleSheet) {
+                        Icon(
+                            imageVector = if (isAnySensorConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
+                            contentDescription = "Manage BLE sensors",
+                            tint = if (isAnySensorConnected) MintSprint else Color(0xFF94A3B8)
+                        )
+                    }
                 }
             }
 
@@ -222,7 +234,11 @@ fun TrainingSessionScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = if (state.isErgEnabled) "ERG TARGET (${state.ergBiasPercent}%)" else "FREE SPIN TARGET",
+                                text = if (state.isErgEnabled) {
+                                    "ERG TARGET (${state.ergBiasPercent}%)"
+                                } else {
+                                    "MANUAL RESIST (LVL ${state.manualResistanceLevel.roundToInt()})"
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF94A3B8)
@@ -234,6 +250,19 @@ fun TrainingSessionScreen(
                                 fontSize = 30.sp,
                                 color = VoltLime
                             )
+                            if (bleState.connectionState == BleConnectionState.CONNECTED) {
+                                Text(
+                                    text = when {
+                                        state.isErgEnabled && bleState.telemetry.ergLocked -> "FTMS ERG LOCKED"
+                                        state.isErgEnabled -> "FTMS ERG SYNCING"
+                                        else -> "MANUAL LEVEL ${state.manualResistanceLevel.roundToInt()}/20"
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (state.isErgEnabled) MintSprint else SkyCyan
+                                )
+                            }
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
@@ -252,19 +281,20 @@ fun TrainingSessionScreen(
                         }
                     }
 
-                    // Cadence, HR, Speed Row
+                    // Cadence, Avg Speed, HR, Distance Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        val cadHint = state.currentBlock?.targetCadenceRpm?.let { " / $it" }.orEmpty()
+                        val cadHint = state.currentBlock?.targetCadenceRpm?.let { "/$it" }.orEmpty()
                         TrainingStatPill("CADENCE", "${state.liveCadenceRpm}$cadHint RPM", SkyCyan)
+                        TrainingStatPill("AVG SPD", "%.1f km/h".format(state.avgSpeedKmh), VoltLime)
                         TrainingStatPill(
-                            label = "HEART RATE",
+                            label = "HR",
                             value = if (state.liveHrBpm > 0) "${state.liveHrBpm} BPM" else "-- BPM",
                             accent = CoralClimb
                         )
-                        TrainingStatPill("DISTANCE", "%.2f km".format(state.distanceMeters / 1000f), MintSprint)
+                        TrainingStatPill("DIST", "%.2f km".format(state.distanceMeters / 1000f), MintSprint)
                     }
 
                     state.nextBlock?.let { next ->
@@ -305,13 +335,19 @@ fun TrainingSessionScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = { onAdjustBias(-5) },
+                                onClick = {
+                                    if (state.isErgEnabled) onAdjustBias(-5) else onAdjustManualResistance(-1f)
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569), contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 modifier = Modifier.weight(1f).height(44.dp)
                             ) {
-                                Text("-5% Bias", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(
+                                    text = if (state.isErgEnabled) "-5% Bias" else "− Resist",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
                             }
                             Button(
                                 onClick = onToggleErg,
@@ -323,16 +359,26 @@ fun TrainingSessionScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 modifier = Modifier.weight(1.2f).height(44.dp)
                             ) {
-                                Text(if (state.isErgEnabled) "ERG: ON" else "ERG: OFF", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(
+                                    text = if (state.isErgEnabled) "ERG: ON" else "ERG: OFF (L${state.manualResistanceLevel.roundToInt()})",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
                             }
                             Button(
-                                onClick = { onAdjustBias(+5) },
+                                onClick = {
+                                    if (state.isErgEnabled) onAdjustBias(+5) else onAdjustManualResistance(+1f)
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569), contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 modifier = Modifier.weight(1f).height(44.dp)
                             ) {
-                                Text("+5% Bias", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(
+                                    text = if (state.isErgEnabled) "+5% Bias" else "+ Resist",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
                             }
                         }
 
@@ -439,6 +485,7 @@ fun TrainingSessionScreen(
                         ) {
                             TrainingStatPill("TIME", TrainingZones.formatDuration(state.elapsedSeconds), Color.White)
                             TrainingStatPill("AVG POWER", "${state.avgWatts} W", VoltLime)
+                            TrainingStatPill("AVG SPD", "%.1f km/h".format(state.avgSpeedKmh), MintSprint)
                             TrainingStatPill("AVG HR", if (state.avgHrBpm > 0) "${state.avgHrBpm} BPM" else "--", CoralClimb)
                             TrainingStatPill("DIST", "%.2f km".format(state.distanceMeters / 1000f), SkyCyan)
                         }

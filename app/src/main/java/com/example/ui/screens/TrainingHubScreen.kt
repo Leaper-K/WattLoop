@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
@@ -85,7 +86,8 @@ fun TrainingHubScreen(
     onSaveCustomWorkout: (StructuredWorkout) -> Unit,
     onDeleteCustomWorkout: (String) -> Unit,
     onStartWorkout: (StructuredWorkout) -> Unit,
-    onStartRampTest: () -> Unit
+    onStartRampTest: () -> Unit,
+    onOpenMusicPlayer: () -> Unit = {}
 ) {
     var aiPrompt by remember { mutableStateOf("") }
     var editingWorkout by remember { mutableStateOf<StructuredWorkout?>(null) }
@@ -214,6 +216,20 @@ fun TrainingHubScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("FTP Ramp Test", fontWeight = FontWeight.Bold)
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenMusicPlayer,
+                            border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .testTag("training_music_player_button")
+                        ) {
+                            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = SkyCyan, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Music App / Cycling Playlist", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }
@@ -529,9 +545,10 @@ private fun WorkoutBlockEditorDialog(
     var description by remember { mutableStateOf(initialWorkout.description) }
     val blocks = remember { mutableStateListOf<WorkoutBlock>().apply { addAll(initialWorkout.blocks) } }
 
-    // New block controls
+    // New block controls (minutes + seconds so 40/20 & 30/30 intervals are easy to build)
     var newLabel by remember { mutableStateOf("Interval") }
-    var newMinutes by remember { mutableIntStateOf(5) }
+    var newMinutes by remember { mutableIntStateOf(1) }
+    var newSeconds by remember { mutableIntStateOf(0) }
     var newStartPct by remember { mutableIntStateOf(90) }
     var newEndPct by remember { mutableIntStateOf(90) }
     var newCadence by remember { mutableIntStateOf(90) }
@@ -644,16 +661,30 @@ private fun WorkoutBlockEditorDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        val totalNewDurationSec = (newMinutes * 60 + newSeconds).coerceAtLeast(10)
                         Text(
-                            text = "Duration: $newMinutes min",
+                            text = "Duration: ${TrainingZones.formatDuration(totalNewDurationSec)} (${newMinutes}m ${newSeconds}s)",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 12.sp,
                             color = Color.White
                         )
                         Slider(
                             value = newMinutes.toFloat(),
-                            onValueChange = { newMinutes = it.roundToInt().coerceIn(1, 45) },
-                            valueRange = 1f..45f,
+                            onValueChange = { newMinutes = it.roundToInt().coerceIn(0, 45) },
+                            valueRange = 0f..45f,
+                            colors = SliderDefaults.colors(thumbColor = VoltLime, activeTrackColor = VoltLime)
+                        )
+                        Text(
+                            text = "Seconds: ${newSeconds}s",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = Color(0xFFCBD5E1)
+                        )
+                        Slider(
+                            value = newSeconds.toFloat(),
+                            onValueChange = { newSeconds = ((it / 5f).roundToInt() * 5).coerceIn(0, 55) },
+                            valueRange = 0f..55f,
+                            steps = 10,
                             colors = SliderDefaults.colors(thumbColor = VoltLime, activeTrackColor = VoltLime)
                         )
                         Text(
@@ -697,7 +728,7 @@ private fun WorkoutBlockEditorDialog(
                                 blocks.add(
                                     WorkoutBlock(
                                         label = newLabel.ifBlank { "Block ${blocks.size + 1}" },
-                                        durationSec = newMinutes * 60,
+                                        durationSec = (newMinutes * 60 + newSeconds).coerceAtLeast(10),
                                         startPercentFtp = newStartPct,
                                         endPercentFtp = newEndPct,
                                         targetCadenceRpm = newCadence,

@@ -241,6 +241,7 @@ fun WattLoopApp(
     val cloudBusy by viewModel.cloudBusy.collectAsStateWithLifecycle()
     val isAudioEnabled by viewModel.isAudioEnabled.collectAsStateWithLifecycle()
     val soundtrackTheme by viewModel.soundtrackTheme.collectAsStateWithLifecycle()
+    val customPlaylistUrl by viewModel.customPlaylistUrl.collectAsStateWithLifecycle()
     val needsNicknameSetup by viewModel.needsNicknameSetup.collectAsStateWithLifecycle()
     val stravaState by viewModel.stravaState.collectAsStateWithLifecycle()
     val pendingStravaCount by viewModel.pendingStravaCount.collectAsStateWithLifecycle()
@@ -445,7 +446,8 @@ fun WattLoopApp(
                                             onSaveCustomWorkout = viewModel::saveCustomWorkout,
                                             onDeleteCustomWorkout = viewModel::deleteCustomWorkout,
                                             onStartWorkout = viewModel::startStructuredWorkout,
-                                            onStartRampTest = viewModel::startRampTest
+                                            onStartRampTest = viewModel::startRampTest,
+                                            onOpenMusicPlayer = { viewModel.openMusicPlayer(context) }
                                         )
                                     }
 
@@ -495,6 +497,7 @@ fun WattLoopApp(
                     leaderboardExpanded = leaderboardExpanded,
                     isAudioEnabled = isAudioEnabled,
                     soundtrackThemeName = soundtrackTheme.displayName,
+                    customPlaylistUrl = customPlaylistUrl,
                     isStravaConnected = stravaState.isConnected,
                     isStravaUploading = isStravaUploading,
                     isStravaUploaded = stravaUploadedForRace,
@@ -517,6 +520,8 @@ fun WattLoopApp(
                     },
                     onToggleAudio = viewModel::toggleAudio,
                     onCycleSoundtrackTheme = viewModel::cycleSoundtrackTheme,
+                    onOpenMusicPlayer = { viewModel.openMusicPlayer(context) },
+                    onOpenCyclingPlaylist = { url -> viewModel.openCyclingPlaylist(context, url) },
                     onShiftGearUp = { viewModel.shiftVirtualGear(+1) },
                     onShiftGearDown = { viewModel.shiftVirtualGear(-1) },
                     onToggleSteering = viewModel::toggleSteering,
@@ -557,6 +562,7 @@ fun WattLoopApp(
                     stravaUploadFeedback = stravaUploadFeedback,
                     onManualEffortChange = viewModel::setManualEffortWatts,
                     onAdjustBias = viewModel::adjustTrainingBias,
+                    onAdjustManualResistance = viewModel::adjustTrainingManualResistance,
                     onToggleErg = viewModel::toggleTrainingErg,
                     onSkipBlock = viewModel::skipTrainingBlock,
                     onTogglePause = viewModel::toggleTrainingPause,
@@ -565,6 +571,7 @@ fun WattLoopApp(
                         viewModel.refreshBleStatus()
                         showBleSheet = true
                     },
+                    onOpenMusicPlayer = { viewModel.openMusicPlayer(context) },
                     onUploadToStrava = { viewModel.uploadTrainingSessionToStrava(context) },
                     onExit = viewModel::exitTrainingSession
                 )

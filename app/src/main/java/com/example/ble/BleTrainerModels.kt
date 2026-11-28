@@ -31,8 +31,11 @@ data class TrainerTelemetry(
     val lastHrmPacketMillis: Long = 0L,
     val lastSentGradePercent: Float = 0f,
     val lastSentTargetWatts: Int = 0,
+    val lastSentResistanceLevel: Float = 0f,
     val lastSentHexCommand: String = "--",
-    val controlGranted: Boolean = false
+    val controlGranted: Boolean = false,
+    val ergLocked: Boolean = false,
+    val cadenceSourceLabel: String = "--"
 )
 
 data class BleUiState(

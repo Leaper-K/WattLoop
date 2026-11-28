@@ -3,13 +3,13 @@ package com.example.game
 import kotlin.math.abs
 
 data class VirtualGear(
-    val index: Int,          // 1-based sequential gear number (1..N)
+    val index: Int,          // 1-based sequential gear number (1 = easiest .. N = hardest)
     val chainringTeeth: Int, // 34 or 50
     val cogTeeth: Int,       // 11..34
     val ratio: Float
 ) {
-    val label: String get() = "G$index · ${chainringTeeth}×${cogTeeth}"
-    val shortLabel: String get() = "G$index"
+    val label: String get() = "$index"
+    val shortLabel: String get() = "$index"
 }
 
 /**

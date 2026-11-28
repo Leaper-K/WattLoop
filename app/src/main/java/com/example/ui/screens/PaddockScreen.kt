@@ -359,6 +359,7 @@ fun PaddockScreen(
             item {
                 Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                     SavedRecordsCard(
+                        riderNickname = riderProfile.nickname,
                         records = topRecords,
                         overallRecords = overallRecords,
                         onClearRecords = onClearRecords
@@ -477,7 +478,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v1.9",
+                            text = "CLOUD & LEAGUE v2.0",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1373,6 +1374,7 @@ private fun OpponentsGridCard(
 
 @Composable
 private fun SavedRecordsCard(
+    riderNickname: String = "",
     records: List<RaceRecordEntity>,
     overallRecords: List<OverallFinishRecord>,
     onClearRecords: () -> Unit
@@ -1584,8 +1586,11 @@ private fun SavedRecordsCard(
                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                         )
                                     }
+                                    val displayNickname = riderNickname.trim().takeIf {
+                                        it.isNotBlank() && !RiderProfile.isDefaultPlaceholderNickname(it)
+                                    } ?: riderNickname.ifBlank { "You" }
                                     Text(
-                                        text = "#${idx + 1} • P${rec.rank} on ${rec.biomeName}",
+                                        text = "#${idx + 1} • $displayNickname • P${rec.rank}",
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1593,9 +1598,11 @@ private fun SavedRecordsCard(
                                 }
                                 val hrSuffix = if (rec.avgHeartRateBpm > 0) " • ${rec.avgHeartRateBpm} bpm" else ""
                                 Text(
-                                    text = "Seed #${rec.seed} • ${rec.avgWatts}W avg • ${rec.avgCadenceRpm} rpm$hrSuffix",
+                                    text = "${rec.biomeName} • ${rec.avgWatts}W avg • ${rec.avgCadenceRpm} rpm$hrSuffix",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Text(

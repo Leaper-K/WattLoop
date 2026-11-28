@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
@@ -56,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -65,12 +68,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +111,7 @@ fun RaceScreen(
     leaderboardExpanded: Boolean,
     isAudioEnabled: Boolean = true,
     soundtrackThemeName: String = "1983 Electro Peloton",
+    customPlaylistUrl: String = "",
     isStravaConnected: Boolean = false,
     isStravaUploading: Boolean = false,
     isStravaUploaded: Boolean = false,
@@ -121,6 +124,8 @@ fun RaceScreen(
     onToggleVoiceMute: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
     onCycleSoundtrackTheme: () -> Unit = {},
+    onOpenMusicPlayer: () -> Unit = {},
+    onOpenCyclingPlaylist: (String) -> Unit = {},
     onShiftGearUp: () -> Unit = {},
     onShiftGearDown: () -> Unit = {},
     onToggleSteering: () -> Unit = {},
@@ -137,6 +142,8 @@ fun RaceScreen(
         onExitToPaddock()
     }
 
+    val configuration = LocalConfiguration.current
+    val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     val player = snapshot.player
     val isBleConnected = bleState.connectionState == BleConnectionState.CONNECTED
     val isAuxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
@@ -151,69 +158,61 @@ fun RaceScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Single Combined Top Cockpit HUD:
-        // Position on LHS with Distance & Time below, Standings, and Toggle Switches below
+        // 2. Split Top Cockpit HUD (Left & Right Corner Pods flanking the open road ahead)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .widthIn(max = 680.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Surface(
-                color = InkNavy.copy(alpha = 0.90f),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.5.dp, Color(0x44FFFFFF)),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                // LEFT POD: Rank/Mode, Lap & Distance, Elapsed Time
+                Surface(
+                    color = InkNavy.copy(alpha = 0.84f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.2.dp, Color(0x3DFFFFFF)),
+                    modifier = Modifier.widthIn(max = if (isPortrait) 168.dp else 224.dp)
                 ) {
-                    // Upper Row: LHS (Position on top, distance & time just below) + RHS (Standings)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        // LHS: Position + Live score/gap on top, Distance & Time just below
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.weight(1f, fill = false)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("top_rank_pill")
                         ) {
-                            // Position & Points / Gap
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.testTag("top_rank_pill")
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(VoltLime)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(VoltLime)
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = if (snapshot.raceMode.isFreeRide) {
-                                            "FREE RIDE"
-                                        } else {
-                                            "${ordinalRank(snapshot.playerRank)}/${snapshot.riders.size}"
-                                        },
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = InkNavy
-                                    )
-                                }
+                                Text(
+                                    text = if (snapshot.raceMode.isFreeRide) {
+                                        "FREE RIDE"
+                                    } else {
+                                        "${ordinalRank(snapshot.playerRank)}/${snapshot.riders.size}"
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = InkNavy
+                                )
+                            }
 
+                            if (!snapshot.raceMode.isFreeRide) {
                                 val pointsOrGapText = when {
-                                    snapshot.raceMode.isFreeRide -> "OPEN LOOP"
                                     snapshot.raceMode.isPointsRace -> "${player.points} PTS"
                                     snapshot.raceMode.isKomChallenge -> "${player.komPoints} KOM"
-                                    snapshot.playerRank == 1 -> "LEADER"
+                                    snapshot.playerRank == 1 -> "LEAD"
                                     else -> {
                                         val leaderDist = snapshot.standings.firstOrNull()?.rider?.distanceMeters ?: player.distanceMeters
                                         val gap = (leaderDist - player.distanceMeters).coerceAtLeast(0f)
@@ -221,169 +220,149 @@ fun RaceScreen(
                                     }
                                 }
                                 val pointsColor = when {
-                                    snapshot.raceMode.isFreeRide -> MintSprint
                                     snapshot.raceMode.isPointsRace -> MintSprint
                                     snapshot.raceMode.isKomChallenge -> CoralClimb
                                     snapshot.playerRank == 1 -> VoltLime
                                     else -> Color(0xFFBAC5DB)
                                 }
-
                                 Text(
                                     text = pointsOrGapText,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = pointsColor
-                                )
-                            }
-
-                            // Line 2: Distance & Lap
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.testTag("rhs_lap_pill")
-                            ) {
-                                if (snapshot.raceMode.isFreeRide) {
-                                    Text(
-                                        text = "LAP ${snapshot.currentLap}",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "•",
-                                        fontSize = 10.sp,
-                                        color = Color(0x66FFFFFF)
-                                    )
-                                    Text(
-                                        text = "%.2f KM".format(player.distanceMeters / 1000f),
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = MintSprint
-                                    )
-                                } else if (snapshot.totalLaps > 1) {
-                                    Text(
-                                        text = "LAP ${snapshot.currentLap}/${snapshot.totalLaps}",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "•",
-                                        fontSize = 10.sp,
-                                        color = Color(0x66FFFFFF)
-                                    )
-                                    Text(
-                                        text = "%.2f / %.2f KM".format(
-                                            player.distanceMeters / 1000f,
-                                            snapshot.targetDistanceMeters / 1000f
-                                        ),
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFFBAC5DB)
-                                    )
-                                } else {
-                                    Text(
-                                        text = "%.2f / %.2f KM".format(
-                                            player.distanceMeters / 1000f,
-                                            snapshot.targetDistanceMeters / 1000f
-                                        ),
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-
-                            // Line 3: Timer on the next line below Distance
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.testTag("race_timer_text")
-                            ) {
-                                Text(
-                                    text = "TIME",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF8E9BAF),
-                                    letterSpacing = 0.5.sp
-                                )
-                                Text(
-                                    text = RaceEngine.formatRaceTime(snapshot.elapsedMs),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF7BE8FF)
+                                    fontSize = 11.sp,
+                                    color = pointsColor,
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        Spacer(Modifier.width(8.dp))
+                        // Line 2: Compact Lap & Distance
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.testTag("rhs_lap_pill")
+                        ) {
+                            if (snapshot.raceMode.isFreeRide) {
+                                Text(
+                                    text = "L${snapshot.currentLap} • %.2f KM".format(player.distanceMeters / 1000f),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = MintSprint,
+                                    maxLines = 1
+                                )
+                            } else if (snapshot.totalLaps > 1) {
+                                Text(
+                                    text = "L${snapshot.currentLap}/${snapshot.totalLaps} • %.2f/%.0fK".format(
+                                        player.distanceMeters / 1000f,
+                                        snapshot.targetDistanceMeters / 1000f
+                                    ),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Text(
+                                    text = "%.2f / %.1f KM".format(
+                                        player.distanceMeters / 1000f,
+                                        snapshot.targetDistanceMeters / 1000f
+                                    ),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
 
-                        // Standings drawer
+                        // Line 3: Elapsed Timer
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.testTag("race_timer_text")
+                        ) {
+                            Text(
+                                text = "TIME",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF8E9BAF)
+                            )
+                            Text(
+                                text = RaceEngine.formatRaceTime(snapshot.elapsedMs),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF7BE8FF)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // RIGHT POD: Compact Controls Pill + Optional Standings (hidden in Free Ride, collapsed in Portrait)
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Surface(
+                        color = InkNavy.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.2.dp, Color(0x3DFFFFFF))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HudControlButton(
+                                onClick = onTakeScreenshot,
+                                icon = Icons.Rounded.PhotoCamera,
+                                contentDescription = "Take screenshot",
+                                active = false,
+                                activeColor = VoltLime,
+                                testTag = "race_screenshot_button"
+                            )
+                            HudControlButton(
+                                onClick = onToggleVoiceMute,
+                                icon = if (snapshot.isVoiceMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                contentDescription = if (snapshot.isVoiceMuted) "Unmute voice chat" else "Mute voice chat",
+                                active = !snapshot.isVoiceMuted,
+                                activeColor = if (snapshot.isVoiceSpeaking) VoltLime else MintSprint,
+                                pulsing = snapshot.isVoiceSpeaking,
+                                testTag = "voice_mic_toggle"
+                            )
+                            HudControlButton(
+                                onClick = { showRaceSettings = true },
+                                icon = Icons.Rounded.Settings,
+                                contentDescription = "Race settings (steering, Bluetooth, audio)",
+                                active = showRaceSettings || snapshot.isSteeringEnabled || isAnySensorConnected,
+                                activeColor = SkyCyan,
+                                testTag = "race_settings_button"
+                            )
+                            HudControlButton(
+                                onClick = onTogglePause,
+                                icon = if (snapshot.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = "Pause race",
+                                active = snapshot.isPaused,
+                                activeColor = CoralClimb,
+                                testTag = "race_pause_button"
+                            )
+                        }
+                    }
+
+                    if (!snapshot.raceMode.isFreeRide) {
                         LeaderboardHudPill(
                             standings = snapshot.standings,
                             isPointsRace = snapshot.raceMode.isPointsRace,
                             isKomChallenge = snapshot.raceMode.isKomChallenge,
+                            compactPortrait = isPortrait,
                             expanded = leaderboardExpanded,
                             onToggle = onToggleLeaderboard
-                        )
-                    }
-
-                    // Divider separating stats and toggle buttons
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color(0x22FFFFFF))
-                    )
-
-                    // Compact toggle bar: Screenshot, Voice Mic, Race Settings (Steering/BLE/Audio), Pause
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HudControlButton(
-                            onClick = onTakeScreenshot,
-                            icon = Icons.Rounded.PhotoCamera,
-                            contentDescription = "Take screenshot",
-                            active = false,
-                            activeColor = VoltLime,
-                            testTag = "race_screenshot_button"
-                        )
-
-                        HudControlButton(
-                            onClick = onToggleVoiceMute,
-                            icon = if (snapshot.isVoiceMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                            contentDescription = if (snapshot.isVoiceMuted) "Unmute voice chat" else "Mute voice chat",
-                            active = !snapshot.isVoiceMuted,
-                            activeColor = if (snapshot.isVoiceSpeaking) VoltLime else MintSprint,
-                            pulsing = snapshot.isVoiceSpeaking,
-                            testTag = "voice_mic_toggle"
-                        )
-
-                        HudControlButton(
-                            onClick = { showRaceSettings = true },
-                            icon = Icons.Rounded.Settings,
-                            contentDescription = "Race settings (steering, Bluetooth, audio)",
-                            active = showRaceSettings || snapshot.isSteeringEnabled || isAnySensorConnected,
-                            activeColor = SkyCyan,
-                            testTag = "race_settings_button"
-                        )
-
-                        HudControlButton(
-                            onClick = onTogglePause,
-                            icon = if (snapshot.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            contentDescription = "Pause race",
-                            active = snapshot.isPaused,
-                            activeColor = CoralClimb,
-                            testTag = "race_pause_button"
                         )
                     }
                 }
@@ -403,7 +382,7 @@ fun RaceScreen(
                         .testTag("prime_notification_banner")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -411,7 +390,7 @@ fun RaceScreen(
                             text = snapshot.activeBannerText,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             color = if (snapshot.activeBannerText.contains("KOM")) CoralClimb else VoltLime
                         )
                     }
@@ -419,13 +398,77 @@ fun RaceScreen(
             }
         }
 
-        // 4. Bottom Integrated Dashboard: Gradient Graph + Radar Combined with Power Stats
+        // 3. Vertical Side Gear Shifter (+ at top, sequential 1..N gear number, − at bottom)
+        val currentGear = VirtualDrivetrain.gearAt(snapshot.virtualGearIndex)
+        Surface(
+            color = InkNavy.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.2.dp, Color(0x44FFFFFF)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 10.dp, bottom = if (isPortrait) 36.dp else 18.dp)
+                .width(52.dp)
+                .testTag("virtual_gear_pill")
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onShiftGearUp,
+                    enabled = snapshot.virtualGearIndex < VirtualDrivetrain.GEARS.lastIndex,
+                    border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .testTag("gear_up_button")
+                ) {
+                    Text("+", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "GEAR",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                    Text(
+                        text = "${currentGear.index}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        color = VoltLime
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onShiftGearDown,
+                    enabled = snapshot.virtualGearIndex > 0,
+                    border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .testTag("gear_down_button")
+                ) {
+                    Text("−", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
+                }
+            }
+        }
+
+        // 4. Bottom Integrated Dashboard: Gradient Graph + Radar Combined with Power/Speed/Elevation Stats
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -437,71 +480,11 @@ fun RaceScreen(
                 )
             }
 
-            // Virtual Gear Shifter Pill (50/34 x 11-34 compact drivetrain — tap, gamepad, keyboard, or BLE shifter)
-            val currentGear = VirtualDrivetrain.gearAt(snapshot.virtualGearIndex)
-            val gradeOffset = VirtualDrivetrain.ftmsGradeOffsetPercent(snapshot.virtualGearIndex)
-            Surface(
-                color = InkNavy.copy(alpha = 0.86f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                modifier = Modifier
-                    .widthIn(max = 360.dp)
-                    .fillMaxWidth()
-                    .testTag("virtual_gear_pill")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onShiftGearDown,
-                        enabled = snapshot.virtualGearIndex > 0,
-                        border = BorderStroke(1.dp, Color(0x66FFFFFF)),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .testTag("gear_down_button")
-                    ) {
-                        Text("−", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = currentGear.label,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = VoltLime
-                        )
-                        Text(
-                            text = "VIRTUAL GEAR (%+.1f%%)".format(gradeOffset),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 9.sp,
-                            color = Color(0xFF94A3B8)
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onShiftGearUp,
-                        enabled = snapshot.virtualGearIndex < VirtualDrivetrain.GEARS.lastIndex,
-                        border = BorderStroke(1.dp, Color(0x66FFFFFF)),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .testTag("gear_up_button")
-                    ) {
-                        Text("+", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
-                    }
-                }
-            }
-
             MinimalistPowerHud(
                 snapshot = snapshot,
                 bleState = bleState,
-                isBleConnected = isBleConnected
+                isBleConnected = isBleConnected,
+                isPortrait = isPortrait
             )
         }
 
@@ -534,7 +517,7 @@ fun RaceScreen(
             )
         }
 
-        // 7. In-Race Settings Modal (Handlebar Steering + Center, Bluetooth, Music & Crowd Audio)
+        // 7. In-Race Settings Modal (Handlebar Steering + Center, Bluetooth, Music & Playlist)
         if (showRaceSettings) {
             RaceSettingsDialog(
                 snapshot = snapshot,
@@ -544,6 +527,7 @@ fun RaceScreen(
                 isHrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED,
                 isAudioEnabled = isAudioEnabled,
                 soundtrackThemeName = soundtrackThemeName,
+                customPlaylistUrl = customPlaylistUrl,
                 onToggleSteering = onToggleSteering,
                 onRecenterSteering = onRecenterSteering,
                 onOpenBleSheet = {
@@ -552,6 +536,14 @@ fun RaceScreen(
                 },
                 onToggleAudio = onToggleAudio,
                 onCycleSoundtrackTheme = onCycleSoundtrackTheme,
+                onOpenMusicPlayer = {
+                    showRaceSettings = false
+                    onOpenMusicPlayer()
+                },
+                onOpenCyclingPlaylist = { url ->
+                    showRaceSettings = false
+                    onOpenCyclingPlaylist(url)
+                },
                 onDismiss = { showRaceSettings = false }
             )
         }
@@ -567,13 +559,17 @@ private fun RaceSettingsDialog(
     isHrmConnected: Boolean,
     isAudioEnabled: Boolean,
     soundtrackThemeName: String,
+    customPlaylistUrl: String,
     onToggleSteering: () -> Unit,
     onRecenterSteering: () -> Unit,
     onOpenBleSheet: () -> Unit,
     onToggleAudio: () -> Unit,
     onCycleSoundtrackTheme: () -> Unit,
+    onOpenMusicPlayer: () -> Unit,
+    onOpenCyclingPlaylist: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var playlistInput by remember(customPlaylistUrl) { mutableStateOf(customPlaylistUrl) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -584,7 +580,9 @@ private fun RaceSettingsDialog(
                 .testTag("race_settings_dialog")
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -864,9 +862,49 @@ private fun RaceSettingsDialog(
                                     .height(34.dp)
                                     .testTag("cycle_music_theme_button")
                             ) {
-                                Text("Switch TDF Theme →", fontSize = 11.sp, color = SunGold, fontWeight = FontWeight.Bold)
+                                Text("Next Tune (Auto-cycles & Sprint Boost) →", fontSize = 11.sp, color = SunGold, fontWeight = FontWeight.Bold)
                             }
                         }
+
+                        // External Music Player & Custom Playlist Launcher
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenMusicPlayer,
+                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .testTag("open_music_player_button")
+                            ) {
+                                Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = SkyCyan, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Music App", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenCyclingPlaylist(playlistInput) },
+                                border = BorderStroke(1.dp, MintSprint.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .testTag("open_cycling_playlist_button")
+                            ) {
+                                Text("Open Playlist", fontSize = 11.sp, color = MintSprint, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OutlinedTextField(
+                            value = playlistInput,
+                            onValueChange = { playlistInput = it },
+                            placeholder = { Text("Optional Spotify / YT Music playlist URL", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
 
@@ -910,14 +948,14 @@ private fun HudControlButton(
         IconButton(
             onClick = onClick,
             modifier = Modifier
-                .size(42.dp)
+                .size(34.dp)
                 .testTag(testTag)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = if (active) activeColor else Color(0xFF8E99AF),
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -975,19 +1013,20 @@ private fun LeaderboardHudPill(
     standings: List<RaceStanding>,
     isPointsRace: Boolean = false,
     isKomChallenge: Boolean = false,
+    compactPortrait: Boolean = false,
     expanded: Boolean,
     onToggle: () -> Unit
 ) {
     Surface(
-        color = InkNavy.copy(alpha = 0.88f),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.5.dp, Color(0x44FFFFFF)),
+        color = InkNavy.copy(alpha = 0.84f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, Color(0x3DFFFFFF)),
         modifier = Modifier
-            .widthIn(min = 132.dp, max = 196.dp)
+            .widthIn(min = 116.dp, max = if (compactPortrait) 156.dp else 178.dp)
             .clickable(onClick = onToggle)
             .testTag("leaderboard_toggle")
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1000,17 +1039,22 @@ private fun LeaderboardHudPill(
                         else -> "STANDINGS"
                     },
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
                     color = Color(0xFFB5C2DC)
                 )
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = "Expand standings",
                     tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
 
-            val visibleRows = if (expanded) standings else standings.take(3)
+            val visibleRows = when {
+                expanded -> standings
+                compactPortrait -> emptyList()
+                else -> standings.take(3)
+            }
             visibleRows.forEach { row ->
                 Row(
                     modifier = Modifier
@@ -1069,16 +1113,18 @@ private fun LeaderboardHudPill(
 private fun MinimalistPowerHud(
     snapshot: RaceSnapshot,
     bleState: BleUiState,
-    isBleConnected: Boolean
+    isBleConnected: Boolean,
+    isPortrait: Boolean = false
 ) {
     val player = snapshot.player
     val powerWatts = player.powerWatts
     val cadenceRpm = player.cadenceRpm
     val heartRateBpm = snapshot.playerHeartRateBpm
     val speedKmh = player.speedKmh
+    val avgSpeedKmh = snapshot.avgPlayerSpeedKmh
+    val elevGainMeters = snapshot.playerElevationGainMeters
     val isDrafting = player.isDrafting
     val isHandicapEnabled = snapshot.isHandicapEnabled
-    val lastSentGrade = bleState.telemetry.lastSentGradePercent
 
     val powerColor = when {
         powerWatts >= 300 -> CoralClimb
@@ -1093,46 +1139,63 @@ private fun MinimalistPowerHud(
     }
 
     val powerLabel = when {
-        isHandicapEnabled && isDrafting -> "PWR(HCP) • DRAFT"
-        isHandicapEnabled -> "PWR (HANDICAP)"
-        isDrafting -> "PWR • DRAFT"
+        isHandicapEnabled && isDrafting -> "PWR•DRF"
+        isHandicapEnabled -> "PWR(HCP)"
+        isDrafting -> "PWR•DRF"
         else -> "POWER"
     }
 
+    val valueSize = if (isPortrait) 17.sp else 20.sp
+
     Surface(
-        color = InkNavy.copy(alpha = 0.93f),
-        shape = RoundedCornerShape(20.dp),
+        color = InkNavy.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.5.dp, Color(0x44FFFFFF)),
         modifier = Modifier
             .widthIn(max = 640.dp)
             .fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
         ) {
-            // Upper Tier: Gradient Graph Ribbon + Incline Badge + Mini Track Radar
+            // Upper Tier: Incline + Elevation Climbed + Gradient Ribbon + Mini Track Radar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp),
+                    .height(34.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 InclineBadge(
                     gradePercent = snapshot.playerGradePercent,
                     bleSynced = isBleConnected && bleState.supportsResistanceControl
                 )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(SunGold.copy(alpha = 0.16f))
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                        .testTag("elevation_climbed_badge")
+                ) {
+                    Text(
+                        text = "▲+${elevGainMeters.roundToInt()}m",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = SunGold
+                    )
+                }
                 ElevationRibbonCanvas(
                     circuit = snapshot.circuit,
                     riders = snapshot.riders,
                     modifier = Modifier
                         .weight(1f)
-                        .height(30.dp)
+                        .height(28.dp)
                 )
                 CircuitMiniMapPreview(
                     circuit = snapshot.circuit,
                     riders = snapshot.riders,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
 
@@ -1140,12 +1203,12 @@ private fun MinimalistPowerHud(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp)
+                    .padding(vertical = 5.dp)
                     .height(1.dp)
                     .background(Color(0x28FFFFFF))
             )
 
-            // Lower Tier: Real-time Power, Cadence, HR, Speed / Resistance
+            // Lower Tier: Real-time Power, Cadence, HR, Speed & Average Speed
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1155,14 +1218,16 @@ private fun MinimalistPowerHud(
                     label = powerLabel,
                     value = "$powerWatts",
                     unit = "W",
-                    accent = powerColor
+                    accent = powerColor,
+                    valueFontSize = valueSize
                 )
                 HudDivider()
                 HudStatCell(
                     label = "CADENCE",
                     value = "$cadenceRpm",
                     unit = "RPM",
-                    accent = Color.White
+                    accent = Color.White,
+                    valueFontSize = valueSize
                 )
                 HudDivider()
                 HudStatCell(
@@ -1170,14 +1235,24 @@ private fun MinimalistPowerHud(
                     value = if (heartRateBpm > 0) "$heartRateBpm" else "--",
                     unit = "BPM",
                     accent = hrColor,
-                    showHeartIcon = heartRateBpm > 0
+                    showHeartIcon = heartRateBpm > 0,
+                    valueFontSize = valueSize
                 )
                 HudDivider()
                 HudStatCell(
-                    label = if (isBleConnected) "RESIST %+.1f%%".format(lastSentGrade) else "SPEED",
+                    label = "SPEED",
                     value = "%.1f".format(speedKmh),
                     unit = "KM/H",
-                    accent = Color(0xFF7BE8FF)
+                    accent = Color(0xFF7BE8FF),
+                    valueFontSize = valueSize
+                )
+                HudDivider()
+                HudStatCell(
+                    label = "AVG SPD",
+                    value = "%.1f".format(avgSpeedKmh),
+                    unit = "KM/H",
+                    accent = MintSprint,
+                    valueFontSize = valueSize
                 )
             }
         }
@@ -1190,27 +1265,28 @@ private fun HudStatCell(
     value: String,
     unit: String,
     accent: Color,
-    showHeartIcon: Boolean = false
+    showHeartIcon: Boolean = false,
+    valueFontSize: androidx.compose.ui.unit.TextUnit = 20.sp
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             if (showHeartIcon) {
                 Icon(
                     imageVector = Icons.Rounded.Favorite,
                     contentDescription = "Heart rate",
                     tint = CoralClimb,
-                    modifier = Modifier.size(11.dp)
+                    modifier = Modifier.size(10.dp)
                 )
             }
             Text(
                 text = label,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF9AA8C4),
-                letterSpacing = 0.5.sp
+                letterSpacing = 0.3.sp
             )
         }
         Row(
@@ -1221,15 +1297,15 @@ private fun HudStatCell(
                 text = value,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 21.sp,
+                fontSize = valueFontSize,
                 color = accent
             )
             Text(
                 text = unit,
                 fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 color = Color(0xFF9AA8C4),
-                modifier = Modifier.padding(bottom = 3.dp)
+                modifier = Modifier.padding(bottom = 2.dp)
             )
         }
     }
@@ -1503,16 +1579,17 @@ private fun FinishPodiumOverlay(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     PodiumStat("AVG POWER", "${snapshot.avgPlayerWatts} W")
+                    PodiumStat("AVG SPEED", "%.1f km/h".format(snapshot.avgPlayerSpeedKmh))
+                    PodiumStat("CLIMBED", "+${snapshot.playerElevationGainMeters.roundToInt()} m")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
                     PodiumStat("AVG CADENCE", "${snapshot.avgPlayerCadence} RPM")
                     PodiumStat("TOP SPEED", "%.1f km/h".format(snapshot.maxPlayerSpeedKmh))
-                }
-                if (snapshot.maxPlayerHeartRateBpm > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
+                    if (snapshot.maxPlayerHeartRateBpm > 0) {
                         PodiumStat("AVG HR", "${snapshot.avgPlayerHeartRateBpm} BPM")
-                        PodiumStat("MAX HR", "${snapshot.maxPlayerHeartRateBpm} BPM")
                     }
                 }
 

@@ -194,7 +194,7 @@ fun CircuitRaceCanvas(
                 )
             )
 
-            // 7. Dashed centerline & climb/descent chevron markers
+            // 7. Dashed centerline, road chalk slogans & climb/descent chevron markers
             drawPath(
                 path = roadPath,
                 color = Color(0x99FFFFFF),
@@ -204,9 +204,11 @@ fun CircuitRaceCanvas(
                 )
             )
             drawGradeChevrons(circuit, camWorldX, camWorldY, viewRadiusMeters)
+            drawRoadClimbChalkStripes(circuit, camWorldX, camWorldY, viewRadiusMeters)
 
-            // 8. Checkered Start / Finish Line & Sprint Gantry
+            // 8. Checkered Start / Finish Line, Flamme Rouge (1 km to go) & Sprint Gantry
             drawStartFinishLine(circuit, isPointsRace = snapshot.raceMode.isPointsRace)
+            drawFlammeRougeArch(circuit, camWorldX, camWorldY, viewRadiusMeters)
 
             // 8b. Polka-Dot King of the Mountains Summit Arches
             for (summit in circuit.komSummits) {
@@ -451,6 +453,92 @@ private fun DrawScope.drawStartFinishLine(circuit: CircuitTrack, isPointsRace: B
     }
 }
 
+private fun DrawScope.drawFlammeRougeArch(
+    circuit: CircuitTrack,
+    camX: Float,
+    camY: Float,
+    radius: Float
+) {
+    val flammeDist = (circuit.totalLengthMeters - 1000f).coerceAtLeast(500f)
+    val sample = circuit.sampleAtDistance(flammeDist)
+    if (abs(sample.xMeters - camX) > radius || abs(sample.yMeters - camY) > radius) return
+    val deg = sample.tangentRad * 180f / PI.toFloat()
+    val halfW = circuit.roadWidthMeters * 0.52f
+
+    withTransform({
+        translate(sample.xMeters, sample.yMeters)
+        rotate(deg, pivot = Offset.Zero)
+    }) {
+        // Road-painted "1 KM" dash line
+        drawLine(
+            color = Color(0xCCFF3B30),
+            start = Offset(0f, -halfW),
+            end = Offset(0f, halfW),
+            strokeWidth = 0.85f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.6f, 1.0f), 0f)
+        )
+        // Overhead inflatable red arch ribbon
+        drawRoundRect(
+            color = OutlineStroke,
+            topLeft = Offset(-1.25f, -halfW - 0.5f),
+            size = Size(2.5f, halfW * 2f + 1.0f),
+            cornerRadius = CornerRadius(0.9f, 0.9f)
+        )
+        drawRoundRect(
+            color = Color(0xFFE11D48),
+            topLeft = Offset(-0.95f, -halfW - 0.2f),
+            size = Size(1.9f, halfW * 2f + 0.4f),
+            cornerRadius = CornerRadius(0.7f, 0.7f)
+        )
+        // Iconic red pennant triangle in the center ("Flamme Rouge")
+        val pennant = Path().apply {
+            moveTo(-0.9f, -1.8f)
+            lineTo(2.6f, 0f)
+            lineTo(-0.9f, 1.8f)
+            close()
+        }
+        drawPath(pennant, color = Color.White)
+        val innerPennant = Path().apply {
+            moveTo(-0.6f, -1.2f)
+            lineTo(2.0f, 0f)
+            lineTo(-0.6f, 1.2f)
+            close()
+        }
+        drawPath(innerPennant, color = Color(0xFFE11D48))
+    }
+}
+
+private fun DrawScope.drawRoadClimbChalkStripes(
+    circuit: CircuitTrack,
+    camX: Float,
+    camY: Float,
+    radius: Float
+) {
+    for (i in circuit.samples.indices step 16) {
+        val s = circuit.samples[i]
+        if (s.gradePercent < 2.8f) continue
+        if (abs(s.xMeters - camX) > radius || abs(s.yMeters - camY) > radius) continue
+        val deg = s.tangentRad * 180f / PI.toFloat()
+        withTransform({
+            translate(s.xMeters, s.yMeters)
+            rotate(deg - 16f, pivot = Offset.Zero)
+        }) {
+            // Stylized painted fan chalk "ALLEZ" strokes on climb asphalt
+            val chalkColor = if (i % 32 == 0) Color(0x55FFFFFF) else Color(0x50FDE047)
+            for (bar in -2..2) {
+                val y = bar * 1.15f
+                drawLine(
+                    color = chalkColor,
+                    start = Offset(-1.2f, y - 0.35f),
+                    end = Offset(1.2f, y + 0.35f),
+                    strokeWidth = 0.38f,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
+
 private fun DrawScope.drawKomSummitArch(
     summit: KomSummit,
     circuit: CircuitTrack
@@ -688,6 +776,189 @@ private fun DrawScope.drawTerrainProp(
                     }
                 }
             }
+        }
+
+        TerrainPropType.SPECTATOR_FAN -> {
+            val phase = (prop.xMeters * 0.37f + prop.yMeters * 0.23f)
+            val wave = sin(elapsedMs * 0.0095f + phase)
+            val waveDeg = prop.rotationRad * 180f / PI.toFloat()
+            withTransform({
+                translate(prop.xMeters, prop.yMeters)
+                rotate(waveDeg, pivot = Offset.Zero)
+            }) {
+                // Ground shadow
+                drawCircle(
+                    color = Color(0x360E1420),
+                    radius = 1.45f * s,
+                    center = Offset(0.35f, 0.45f)
+                )
+                // Waving left & right arms reaching toward the riders
+                val armReachX = (1.15f + 0.42f * wave) * s
+                val armSwingY = 0.55f * wave * s
+                drawLine(
+                    color = prop.accentColor,
+                    start = Offset(0f, -0.85f * s),
+                    end = Offset(armReachX, (-1.45f * s) + armSwingY),
+                    strokeWidth = 0.55f * s,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = prop.accentColor,
+                    start = Offset(0f, 0.85f * s),
+                    end = Offset(armReachX, (1.45f * s) - armSwingY),
+                    strokeWidth = 0.55f * s,
+                    cap = StrokeCap.Round
+                )
+                // Optional mini cheering pennant on every ~3rd fan
+                if (((prop.xMeters.toInt() + prop.yMeters.toInt()) and 3) == 0) {
+                    val flagPath = Path().apply {
+                        moveTo(armReachX, (-1.45f * s) + armSwingY)
+                        lineTo(armReachX + 1.5f * s, (-2.1f * s) + armSwingY * 1.2f)
+                        lineTo(armReachX + 0.3f * s, (-2.5f * s) + armSwingY)
+                        close()
+                    }
+                    drawPath(flagPath, color = SunGold)
+                }
+                // Cartoon shoulders
+                drawRoundRect(
+                    color = OutlineStroke,
+                    topLeft = Offset(-0.95f * s, -1.35f * s),
+                    size = Size(1.9f * s, 2.7f * s),
+                    cornerRadius = CornerRadius(0.9f * s, 0.9f * s)
+                )
+                drawRoundRect(
+                    color = prop.accentColor,
+                    topLeft = Offset(-0.72f * s, -1.12f * s),
+                    size = Size(1.44f * s, 2.24f * s),
+                    cornerRadius = CornerRadius(0.7f * s, 0.7f * s)
+                )
+                // Cartoon head / cycling cap
+                drawCircle(color = OutlineStroke, radius = 0.86f * s, center = Offset.Zero)
+                drawCircle(color = Color(0xFFFFDFC4), radius = 0.65f * s, center = Offset.Zero)
+            }
+        }
+
+        TerrainPropType.CROWD_BARRIER -> {
+            withTransform({
+                translate(prop.xMeters, prop.yMeters)
+                rotate(prop.rotationRad * 180f / PI.toFloat(), pivot = Offset.Zero)
+            }) {
+                // Barrier metallic rail + vibrant Tour advertising board
+                drawRoundRect(
+                    color = OutlineStroke,
+                    topLeft = Offset(-4.4f * s, -0.55f * s),
+                    size = Size(8.8f * s, 1.1f * s),
+                    cornerRadius = CornerRadius(0.35f, 0.35f)
+                )
+                drawRoundRect(
+                    color = prop.accentColor,
+                    topLeft = Offset(-4.1f * s, -0.34f * s),
+                    size = Size(8.2f * s, 0.68f * s),
+                    cornerRadius = CornerRadius(0.25f, 0.25f)
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(-2.6f * s, 0f),
+                    end = Offset(2.6f * s, 0f),
+                    strokeWidth = 0.25f * s,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        TerrainPropType.TEAM_CAR -> {
+            withTransform({
+                translate(prop.xMeters, prop.yMeters)
+                rotate(prop.rotationRad * 180f / PI.toFloat(), pivot = Offset.Zero)
+            }) {
+                // Drop shadow
+                drawRoundRect(
+                    color = Color(0x380E1420),
+                    topLeft = Offset(-3.9f * s + 0.7f, -1.9f * s + 0.8f),
+                    size = Size(7.8f * s, 3.8f * s),
+                    cornerRadius = CornerRadius(1.0f, 1.0f)
+                )
+                // Car chassis outline + team livery body
+                drawRoundRect(
+                    color = OutlineStroke,
+                    topLeft = Offset(-4.1f * s, -2.05f * s),
+                    size = Size(8.2f * s, 4.1f * s),
+                    cornerRadius = CornerRadius(1.1f, 1.1f)
+                )
+                drawRoundRect(
+                    color = prop.accentColor,
+                    topLeft = Offset(-3.75f * s, -1.72f * s),
+                    size = Size(7.5f * s, 3.44f * s),
+                    cornerRadius = CornerRadius(0.85f, 0.85f)
+                )
+                // Dark panoramic windshield
+                drawRoundRect(
+                    color = Color(0xFF1E293B),
+                    topLeft = Offset(0.6f * s, -1.4f * s),
+                    size = Size(1.9f * s, 2.8f * s),
+                    cornerRadius = CornerRadius(0.4f, 0.4f)
+                )
+                // Roof rack + 2 spare racing bikes mounted on top!
+                drawLine(
+                    color = Color.White,
+                    start = Offset(-3.0f * s, -0.75f * s),
+                    end = Offset(0.2f * s, -0.75f * s),
+                    strokeWidth = 0.42f * s,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = SunGold,
+                    start = Offset(-3.0f * s, 0.75f * s),
+                    end = Offset(0.2f * s, 0.75f * s),
+                    strokeWidth = 0.42f * s,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        TerrainPropType.HAY_BALE -> {
+            drawCircle(
+                color = Color(0x330E1420),
+                radius = 1.9f * s,
+                center = Offset(prop.xMeters + 0.5f, prop.yMeters + 0.6f)
+            )
+            drawCircle(color = OutlineStroke, radius = 1.85f * s, center = Offset(prop.xMeters, prop.yMeters))
+            drawCircle(color = Color(0xFFFBBF24), radius = 1.52f * s, center = Offset(prop.xMeters, prop.yMeters))
+            drawCircle(
+                color = Color(0xFFD97706),
+                radius = 0.75f * s,
+                center = Offset(prop.xMeters, prop.yMeters),
+                style = Stroke(width = 0.28f * s)
+            )
+        }
+
+        TerrainPropType.GIANT_BIKE_WHEEL -> {
+            val wheelSpin = (elapsedMs * 0.035f) % 360f
+            val center = Offset(prop.xMeters, prop.yMeters)
+            drawCircle(
+                color = Color(0x2E0E1420),
+                radius = 4.6f * s,
+                center = Offset(prop.xMeters + 0.9f, prop.yMeters + 1.0f)
+            )
+            // Outer tire & bright inner rim
+            drawCircle(color = OutlineStroke, radius = 4.4f * s, center = center, style = Stroke(width = 1.1f * s))
+            drawCircle(color = prop.accentColor, radius = 3.7f * s, center = center, style = Stroke(width = 0.55f * s))
+            withTransform({
+                translate(prop.xMeters, prop.yMeters)
+                rotate(wheelSpin, pivot = Offset.Zero)
+            }) {
+                for (sp in 0 until 8) {
+                    val a = (sp * PI / 4.0).toFloat()
+                    drawLine(
+                        color = Color.White,
+                        start = Offset.Zero,
+                        end = Offset(cos(a) * 3.6f * s, sin(a) * 3.6f * s),
+                        strokeWidth = 0.30f * s
+                    )
+                }
+            }
+            drawCircle(color = OutlineStroke, radius = 0.95f * s, center = center)
+            drawCircle(color = SunGold, radius = 0.6f * s, center = center)
         }
     }
 }

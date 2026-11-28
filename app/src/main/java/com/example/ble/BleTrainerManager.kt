@@ -65,20 +65,28 @@ class BleTrainerManager(
     private sealed class GattOp {
         data class EnableNotification(
             val characteristic: BluetoothGattCharacteristic,
-            val indicate: Boolean
+            val indicate: Boolean,
+            val retriesLeft: Int = 2
         ) : GattOp()
 
         data class WriteCharacteristic(
             val characteristic: BluetoothGattCharacteristic,
-            val payload: ByteArray
+            val payload: ByteArray,
+            val awaitCpIndication: Boolean = false,
+            val retriesLeft: Int = 2
         ) : GattOp()
     }
 
     private val opQueue = ArrayDeque<GattOp>()
     private var opInFlight = false
+    private var awaitingCpIndication = false
+    private var cpIndicationTimeoutJob: Job? = null
+    private var resistanceOpcodeUnsupported = false
+    private var lastDesiredErgWatts: Int? = null
+    private var lastDesiredResistanceLevel: Float? = null
 
-    private var lastCrankRevs: Int? = null
-    private var lastCrankTime: Int? = null
+    private val crankTracker = CrankCadenceTracker()
+    private val auxPendingNotifyChars = ArrayDeque<BluetoothGattCharacteristic>()
     private var lastWheelRevs: Long? = null
     private var lastWheelTime: Int? = null
     private var lastGradeSentTimeMs = 0L
@@ -399,11 +407,16 @@ class BleTrainerManager(
 
     @SuppressLint("MissingPermission")
     fun disconnectTrainerOnly() {
+        cpIndicationTimeoutJob?.cancel()
+        awaitingCpIndication = false
         opQueue.clear()
         opInFlight = false
         controlPointChar = null
-        lastCrankRevs = null
-        lastCrankTime = null
+        resistanceOpcodeUnsupported = false
+        lastDesiredErgWatts = null
+        lastDesiredResistanceLevel = null
+        crankTracker.clearSource("PRIMARY_CSC")
+        crankTracker.clearSource("PRIMARY_CPS")
         lastWheelRevs = null
         lastWheelTime = null
         lastSentGrade = Float.NaN
@@ -474,6 +487,9 @@ class BleTrainerManager(
 
     @SuppressLint("MissingPermission")
     fun disconnectAuxSensor() {
+        auxPendingNotifyChars.clear()
+        crankTracker.clearSource("AUX_CSC")
+        crankTracker.clearSource("AUX_CPS")
         auxSensorGatt?.let { active ->
             if (hasBlePermissions()) {
                 try {
@@ -645,6 +661,151 @@ class BleTrainerManager(
     }
 
     /**
+     * Isolates cumulative crank revolution state per BLE GATT source and enforces strict
+     * cadence source priority: Dedicated Aux Crank > Primary Crank > Trainer FTMS estimate.
+     */
+    class CrankCadenceTracker {
+        private data class SourceState(
+            var lastRevs: Int? = null,
+            var lastTime1024: Int? = null,
+            var lastCadenceRpm: Int = 0,
+            var lastActiveCrankMs: Long = 0L,
+            val recentWindow: ArrayDeque<Int> = ArrayDeque()
+        )
+
+        private val sources = mutableMapOf<String, SourceState>()
+
+        @Synchronized
+        fun clearSource(sourceKey: String) {
+            sources.remove(sourceKey)
+        }
+
+        @Synchronized
+        fun onCrankSample(
+            sourceKey: String,
+            crankRevs: Int,
+            crankTime1024: Int,
+            nowMs: Long
+        ): Int? {
+            val st = sources.getOrPut(sourceKey) { SourceState() }
+            val prevRevs = st.lastRevs
+            val prevTime = st.lastTime1024
+
+            if (prevRevs == null || prevTime == null) {
+                st.lastRevs = crankRevs
+                st.lastTime1024 = crankTime1024
+                st.lastActiveCrankMs = nowMs
+                return null
+            }
+
+            val deltaRevs = (crankRevs - prevRevs) and 0xFFFF
+            val deltaTime = (crankTime1024 - prevTime) and 0xFFFF
+
+            if (deltaRevs == 0) {
+                // Coasting or duplicate notification between pedal strokes:
+                // do NOT overwrite lastTime1024 unless revolutions actually advanced!
+                return if (st.lastActiveCrankMs > 0L && nowMs - st.lastActiveCrankMs > 2_800L) {
+                    st.lastCadenceRpm = 0
+                    st.recentWindow.clear()
+                    0
+                } else {
+                    null
+                }
+            }
+
+            st.lastRevs = crankRevs
+            st.lastTime1024 = crankTime1024
+
+            if (deltaTime <= 0) return null
+            val seconds = deltaTime / 1024f
+            // Guard against implausible multi-minute wraparound bursts
+            if (seconds < 0.18f || seconds > 8.0f) return null
+
+            val rawRpm = ((deltaRevs / seconds) * 60f).roundToInt().coerceIn(0, 220)
+            st.lastActiveCrankMs = nowMs
+            st.recentWindow.addLast(rawRpm)
+            while (st.recentWindow.size > 3) {
+                st.recentWindow.removeFirst()
+            }
+            val smoothed = if (st.recentWindow.size == 3) {
+                val sorted = st.recentWindow.sorted()
+                ((sorted[1] * 2 + rawRpm) / 3.0f).roundToInt()
+            } else {
+                st.recentWindow.average().roundToInt()
+            }
+            st.lastCadenceRpm = smoothed
+            return smoothed
+        }
+
+        @Synchronized
+        fun resolvePreferredCadence(
+            nowMs: Long,
+            trainerFtmsCadenceRpm: Int? = null,
+            fallbackCurrentRpm: Int = 0
+        ): Pair<Int, String> {
+            val freshWindowMs = 4_800L
+            val auxCsc = sources["AUX_CSC"]?.takeIf { nowMs - it.lastActiveCrankMs <= freshWindowMs }
+            val auxCps = sources["AUX_CPS"]?.takeIf { nowMs - it.lastActiveCrankMs <= freshWindowMs }
+            val auxActive = listOfNotNull(auxCsc, auxCps).maxByOrNull { it.lastActiveCrankMs }
+            if (auxActive != null) {
+                return auxActive.lastCadenceRpm to "Aux Crank"
+            }
+
+            val priCsc = sources["PRIMARY_CSC"]?.takeIf { nowMs - it.lastActiveCrankMs <= freshWindowMs }
+            val priCps = sources["PRIMARY_CPS"]?.takeIf { nowMs - it.lastActiveCrankMs <= freshWindowMs }
+            val priActive = listOfNotNull(priCsc, priCps).maxByOrNull { it.lastActiveCrankMs }
+            if (priActive != null) {
+                return priActive.lastCadenceRpm to "Crank Sensor"
+            }
+
+            if (trainerFtmsCadenceRpm != null) {
+                return trainerFtmsCadenceRpm.coerceIn(0, 220) to "Trainer FTMS"
+            }
+            return fallbackCurrentRpm to "--"
+        }
+    }
+
+    private fun ensureControlQueued(cp: BluetoothGattCharacteristic) {
+        if (_uiState.value.telemetry.controlGranted) return
+        val alreadyQueued = opQueue.any {
+            it is GattOp.WriteCharacteristic &&
+                it.characteristic.uuid == FtmsUuids.FTMS_CONTROL_POINT &&
+                it.payload.isNotEmpty() &&
+                it.payload[0] == 0x00.toByte()
+        }
+        if (!alreadyQueued) {
+            opQueue.addLast(
+                GattOp.WriteCharacteristic(
+                    characteristic = cp,
+                    payload = FtmsProtocol.requestControlPacket(),
+                    awaitCpIndication = true
+                )
+            )
+            opQueue.addLast(
+                GattOp.WriteCharacteristic(
+                    characteristic = cp,
+                    payload = FtmsProtocol.startOrResumePacket(),
+                    awaitCpIndication = true
+                )
+            )
+        }
+    }
+
+    private fun removePendingCpOpcode(opcode: Byte) {
+        val iter = opQueue.iterator()
+        while (iter.hasNext()) {
+            val item = iter.next()
+            if (item is GattOp.WriteCharacteristic &&
+                item.characteristic.uuid == FtmsUuids.FTMS_CONTROL_POINT &&
+                item.payload.isNotEmpty() &&
+                item.payload[0] == opcode
+            ) {
+                iter.remove()
+            }
+        }
+    }
+
+    /**
      * Automatically varies trainer resistance based on simulated virtual track incline.
      * Throttled to avoid saturating the BLE GATT queue.
      */
@@ -659,13 +820,18 @@ class BleTrainerManager(
             return
         }
 
+        lastDesiredErgWatts = null
+        lastDesiredResistanceLevel = null
         lastGradeSentTimeMs = now
         lastSentGrade = gradePercent
         val packet = FtmsProtocol.buildSimulationParametersPacket(gradePercent)
-        enqueueOp(GattOp.WriteCharacteristic(cp, packet))
+        ensureControlQueued(cp)
+        removePendingCpOpcode(0x11.toByte())
+        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
+                    ergLocked = false,
                     lastSentGradePercent = gradePercent,
                     lastSentHexCommand = FtmsProtocol.toHexString(packet)
                 )
@@ -674,7 +840,7 @@ class BleTrainerManager(
     }
 
     /**
-     * Sets target wattage in ERG mode (FTMS Opcode 0x05) for the FTP Ramp Test.
+     * Sets target wattage in ERG mode (FTMS Opcode 0x05) for structured workouts and Ramp Tests.
      */
     fun setTargetPowerWatts(targetWatts: Int) {
         val state = _uiState.value
@@ -682,8 +848,13 @@ class BleTrainerManager(
         val cp = controlPointChar ?: return
 
         val clamped = targetWatts.coerceIn(0, 1500)
+        lastDesiredErgWatts = clamped
+        lastDesiredResistanceLevel = null
+        lastSentGrade = Float.NaN
         val packet = FtmsProtocol.buildTargetPowerPacket(clamped)
-        enqueueOp(GattOp.WriteCharacteristic(cp, packet))
+        ensureControlQueued(cp)
+        removePendingCpOpcode(0x05.toByte())
+        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
@@ -694,18 +865,54 @@ class BleTrainerManager(
         }
     }
 
+    /**
+     * Sets manual resistance level (1.0..20.0) when ERG mode is turned OFF during workouts.
+     * Uses FTMS Opcode 0x04, automatically falling back to simulated slope if 0x04 is unsupported.
+     */
+    fun setTargetResistanceLevel(level: Float) {
+        val state = _uiState.value
+        if (state.connectionState != BleConnectionState.CONNECTED) return
+        val cp = controlPointChar ?: return
+
+        val clamped = level.coerceIn(1f, 20f)
+        lastDesiredErgWatts = null
+        lastDesiredResistanceLevel = clamped
+        lastSentGrade = Float.NaN
+
+        val packet = if (resistanceOpcodeUnsupported) {
+            val equivGrade = ((clamped - 4f) * 0.9f).coerceIn(-4f, 15f)
+            FtmsProtocol.buildSimulationParametersPacket(equivGrade)
+        } else {
+            FtmsProtocol.buildTargetResistancePacket(clamped)
+        }
+        ensureControlQueued(cp)
+        removePendingCpOpcode(packet[0])
+        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    ergLocked = false,
+                    lastSentResistanceLevel = clamped,
+                    lastSentHexCommand = FtmsProtocol.toHexString(packet)
+                )
+            )
+        }
+    }
+
     private fun enqueueOp(op: GattOp) {
         opQueue.addLast(op)
-        if (!opInFlight) {
+        if (!opInFlight && !awaitingCpIndication) {
             processNextOp()
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun processNextOp() {
+        if (opInFlight || awaitingCpIndication) return
         val activeGatt = gatt ?: run {
             opQueue.clear()
             opInFlight = false
+            awaitingCpIndication = false
             return
         }
         if (opQueue.isEmpty()) {
@@ -715,6 +922,7 @@ class BleTrainerManager(
         if (!hasBlePermissions()) {
             opQueue.clear()
             opInFlight = false
+            awaitingCpIndication = false
             return
         }
 
@@ -733,7 +941,15 @@ class BleTrainerManager(
                     val ok = writeDescriptorCompat(activeGatt, ccc, value)
                     if (!ok) {
                         opInFlight = false
-                        processNextOp()
+                        if (next.retriesLeft > 0) {
+                            opQueue.addFirst(next.copy(retriesLeft = next.retriesLeft - 1))
+                            scope.launch(Dispatchers.Main) {
+                                delay(90L)
+                                processNextOp()
+                            }
+                        } else {
+                            processNextOp()
+                        }
                     }
                 } else {
                     opInFlight = false
@@ -742,10 +958,29 @@ class BleTrainerManager(
             }
 
             is GattOp.WriteCharacteristic -> {
+                awaitingCpIndication = next.awaitCpIndication
                 val ok = writeCharacteristicCompat(activeGatt, next.characteristic, next.payload)
                 if (!ok) {
                     opInFlight = false
-                    processNextOp()
+                    awaitingCpIndication = false
+                    if (next.retriesLeft > 0) {
+                        opQueue.addFirst(next.copy(retriesLeft = next.retriesLeft - 1))
+                        scope.launch(Dispatchers.Main) {
+                            delay(90L)
+                            processNextOp()
+                        }
+                    } else {
+                        processNextOp()
+                    }
+                } else if (next.awaitCpIndication) {
+                    cpIndicationTimeoutJob?.cancel()
+                    cpIndicationTimeoutJob = scope.launch(Dispatchers.Main) {
+                        delay(750L)
+                        if (awaitingCpIndication) {
+                            awaitingCpIndication = false
+                            processNextOp()
+                        }
+                    }
                 }
             }
         }
@@ -773,14 +1008,22 @@ class BleTrainerManager(
         characteristic: BluetoothGattCharacteristic,
         payload: ByteArray
     ): Boolean {
+        val props = characteristic.properties
+        val writeType = if ((props and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        } else if ((props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             activeGatt.writeCharacteristic(
                 characteristic,
                 payload,
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                writeType
             ) == BluetoothGatt.GATT_SUCCESS
         } else {
-            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            characteristic.writeType = writeType
             characteristic.value = payload
             activeGatt.writeCharacteristic(characteristic)
         }
@@ -824,6 +1067,8 @@ class BleTrainerManager(
             controlPointChar = cpChar
 
             scope.launch(Dispatchers.Main) {
+                cpIndicationTimeoutJob?.cancel()
+                awaitingCpIndication = false
                 opQueue.clear()
                 opInFlight = false
                 if (indoorBikeChar != null) enqueueOp(GattOp.EnableNotification(indoorBikeChar, false))
@@ -833,8 +1078,8 @@ class BleTrainerManager(
                 if (hrmChar != null) enqueueOp(GattOp.EnableNotification(hrmChar, false))
                 if (cpChar != null) {
                     enqueueOp(GattOp.EnableNotification(cpChar, true))
-                    enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.requestControlPacket()))
-                    enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.startOrResumePacket()))
+                    enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.requestControlPacket(), awaitCpIndication = true))
+                    enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.startOrResumePacket(), awaitCpIndication = true))
                 }
 
                 val hasResistance = cpChar != null
@@ -842,7 +1087,7 @@ class BleTrainerManager(
                     it.copy(
                         supportsResistanceControl = hasResistance,
                         statusMessage = if (hasResistance) {
-                            "FTMS Smart Trainer active (Auto Incline Sync)"
+                            "FTMS Smart Trainer active (ERG & Incline Ready)"
                         } else {
                             "BLE Cycling Sensor active"
                         }
@@ -869,7 +1114,13 @@ class BleTrainerManager(
         ) {
             scope.launch(Dispatchers.Main) {
                 opInFlight = false
-                processNextOp()
+                if (status != BluetoothGatt.GATT_SUCCESS && awaitingCpIndication) {
+                    cpIndicationTimeoutJob?.cancel()
+                    awaitingCpIndication = false
+                }
+                if (!awaitingCpIndication) {
+                    processNextOp()
+                }
             }
         }
 
@@ -880,7 +1131,7 @@ class BleTrainerManager(
         ) {
             @Suppress("DEPRECATION")
             val bytes = characteristic.value ?: return
-            handleCharacteristicBytes(characteristic.uuid, bytes)
+            handleCharacteristicBytes(characteristic.uuid, bytes, isAuxSensor = false)
         }
 
         override fun onCharacteristicChanged(
@@ -888,21 +1139,36 @@ class BleTrainerManager(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            handleCharacteristicBytes(characteristic.uuid, value)
+            handleCharacteristicBytes(characteristic.uuid, value, isAuxSensor = false)
         }
     }
 
-    private fun handleCharacteristicBytes(uuid: java.util.UUID, bytes: ByteArray) {
+    private fun handleCharacteristicBytes(
+        uuid: java.util.UUID,
+        bytes: ByteArray,
+        isAuxSensor: Boolean = false
+    ) {
         val now = System.currentTimeMillis()
+        val prefix = if (isAuxSensor) "AUX" else "PRIMARY"
         when (uuid) {
             FtmsUuids.INDOOR_BIKE_DATA -> {
                 val parsed = FtmsProtocol.parseIndoorBikeData(bytes) ?: return
                 _uiState.update { state ->
                     val current = state.telemetry
+                    val (resolvedCadence, sourceLabel) = crankTracker.resolvePreferredCadence(
+                        nowMs = now,
+                        trainerFtmsCadenceRpm = parsed.cadenceRpm,
+                        fallbackCurrentRpm = current.cadenceRpm
+                    )
                     state.copy(
                         telemetry = current.copy(
-                            powerWatts = parsed.powerWatts ?: current.powerWatts,
-                            cadenceRpm = parsed.cadenceRpm ?: current.cadenceRpm,
+                            powerWatts = if (state.auxConnectionState == BleConnectionState.CONNECTED && current.powerWatts > 0) {
+                                current.powerWatts
+                            } else {
+                                parsed.powerWatts ?: current.powerWatts
+                            },
+                            cadenceRpm = resolvedCadence,
+                            cadenceSourceLabel = if (sourceLabel != "--") sourceLabel else current.cadenceSourceLabel,
                             trainerSpeedKmh = parsed.speedKmh ?: current.trainerSpeedKmh,
                             resistanceLevel = parsed.resistanceLevel ?: current.resistanceLevel,
                             lastPacketMillis = now
@@ -913,22 +1179,15 @@ class BleTrainerManager(
 
             FtmsUuids.CSC_MEASUREMENT -> {
                 val parsed = FtmsProtocol.parseCscMeasurement(bytes) ?: return
-                var newCadence: Int? = null
                 var newSpeed: Float? = null
 
                 if (parsed.crankRevs != null && parsed.crankEventTime1024 != null) {
-                    val prevRevs = lastCrankRevs
-                    val prevTime = lastCrankTime
-                    if (prevRevs != null && prevTime != null) {
-                        val deltaRevs = (parsed.crankRevs - prevRevs) and 0xFFFF
-                        val deltaTime = (parsed.crankEventTime1024 - prevTime) and 0xFFFF
-                        if (deltaTime > 0 && deltaRevs > 0) {
-                            val minutes = deltaTime / 1024f / 60f
-                            newCadence = (deltaRevs / minutes).roundToInt().coerceIn(0, 220)
-                        }
-                    }
-                    lastCrankRevs = parsed.crankRevs
-                    lastCrankTime = parsed.crankEventTime1024
+                    crankTracker.onCrankSample(
+                        sourceKey = "${prefix}_CSC",
+                        crankRevs = parsed.crankRevs,
+                        crankTime1024 = parsed.crankEventTime1024,
+                        nowMs = now
+                    )
                 }
 
                 if (parsed.wheelRevs != null && parsed.wheelEventTime1024 != null) {
@@ -949,9 +1208,15 @@ class BleTrainerManager(
 
                 _uiState.update { state ->
                     val current = state.telemetry
+                    val (resolvedCadence, sourceLabel) = crankTracker.resolvePreferredCadence(
+                        nowMs = now,
+                        trainerFtmsCadenceRpm = null,
+                        fallbackCurrentRpm = current.cadenceRpm
+                    )
                     state.copy(
                         telemetry = current.copy(
-                            cadenceRpm = newCadence ?: current.cadenceRpm,
+                            cadenceRpm = resolvedCadence,
+                            cadenceSourceLabel = if (sourceLabel != "--") sourceLabel else current.cadenceSourceLabel,
                             trainerSpeedKmh = newSpeed ?: current.trainerSpeedKmh,
                             lastPacketMillis = now
                         )
@@ -961,28 +1226,27 @@ class BleTrainerManager(
 
             FtmsUuids.CPS_MEASUREMENT -> {
                 val parsed = FtmsProtocol.parseCpsMeasurement(bytes) ?: return
-                var newCadence: Int? = null
                 if (parsed.crankRevs != null && parsed.crankEventTime1024 != null) {
-                    val prevRevs = lastCrankRevs
-                    val prevTime = lastCrankTime
-                    if (prevRevs != null && prevTime != null) {
-                        val deltaRevs = (parsed.crankRevs - prevRevs) and 0xFFFF
-                        val deltaTime = (parsed.crankEventTime1024 - prevTime) and 0xFFFF
-                        if (deltaTime > 0 && deltaRevs > 0) {
-                            val minutes = deltaTime / 1024f / 60f
-                            newCadence = (deltaRevs / minutes).roundToInt().coerceIn(0, 220)
-                        }
-                    }
-                    lastCrankRevs = parsed.crankRevs
-                    lastCrankTime = parsed.crankEventTime1024
+                    crankTracker.onCrankSample(
+                        sourceKey = "${prefix}_CPS",
+                        crankRevs = parsed.crankRevs,
+                        crankTime1024 = parsed.crankEventTime1024,
+                        nowMs = now
+                    )
                 }
 
                 _uiState.update { state ->
                     val current = state.telemetry
+                    val (resolvedCadence, sourceLabel) = crankTracker.resolvePreferredCadence(
+                        nowMs = now,
+                        trainerFtmsCadenceRpm = null,
+                        fallbackCurrentRpm = current.cadenceRpm
+                    )
                     state.copy(
                         telemetry = current.copy(
                             powerWatts = parsed.powerWatts,
-                            cadenceRpm = newCadence ?: current.cadenceRpm,
+                            cadenceRpm = resolvedCadence,
+                            cadenceSourceLabel = if (sourceLabel != "--") sourceLabel else current.cadenceSourceLabel,
                             lastPacketMillis = now
                         )
                     )
@@ -990,10 +1254,43 @@ class BleTrainerManager(
             }
 
             FtmsUuids.FTMS_CONTROL_POINT -> {
-                // Indication response code: [0x80, reqOpcode, resultCode]
-                if (bytes.size >= 3 && bytes[0] == 0x80.toByte() && bytes[1] == 0x00.toByte() && bytes[2] == 0x01.toByte()) {
-                    _uiState.update {
-                        it.copy(telemetry = it.telemetry.copy(controlGranted = true))
+                val resp = FtmsProtocol.parseControlPointResponse(bytes)
+                scope.launch(Dispatchers.Main) {
+                    cpIndicationTimeoutJob?.cancel()
+                    val wasWaiting = awaitingCpIndication
+                    awaitingCpIndication = false
+
+                    if (resp != null) {
+                        when {
+                            resp.requestOpcode == 0x00 && resp.isSuccess -> {
+                                _uiState.update {
+                                    it.copy(telemetry = it.telemetry.copy(controlGranted = true))
+                                }
+                            }
+                            resp.requestOpcode == 0x05 && resp.isSuccess -> {
+                                _uiState.update {
+                                    it.copy(telemetry = it.telemetry.copy(controlGranted = true, ergLocked = true))
+                                }
+                            }
+                            resp.requestOpcode == 0x04 && resp.isNotSupported -> {
+                                resistanceOpcodeUnsupported = true
+                                lastDesiredResistanceLevel?.let { lvl ->
+                                    setTargetResistanceLevel(lvl)
+                                }
+                            }
+                            resp.isControlNotPermitted -> {
+                                _uiState.update {
+                                    it.copy(telemetry = it.telemetry.copy(controlGranted = false, ergLocked = false))
+                                }
+                                // Re-acquire control and replay the active ERG or resistance target
+                                lastDesiredErgWatts?.let { w -> setTargetPowerWatts(w) }
+                                lastDesiredResistanceLevel?.let { lvl -> setTargetResistanceLevel(lvl) }
+                            }
+                        }
+                    }
+
+                    if (wasWaiting && !opInFlight) {
+                        processNextOp()
                     }
                 }
             }
@@ -1090,11 +1387,33 @@ class BleTrainerManager(
                 ?.getCharacteristic(FtmsUuids.CPS_MEASUREMENT)
             val cscChar = activeGatt.getService(FtmsUuids.CSC_SERVICE)
                 ?.getCharacteristic(FtmsUuids.CSC_MEASUREMENT)
-            val targetChar = cpsChar ?: cscChar ?: return
 
-            activeGatt.setCharacteristicNotification(targetChar, true)
-            val ccc = targetChar.getDescriptor(FtmsUuids.CCC_DESCRIPTOR) ?: return
-            writeDescriptorCompat(activeGatt, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            auxPendingNotifyChars.clear()
+            if (cpsChar != null) auxPendingNotifyChars.addLast(cpsChar)
+            if (cscChar != null) auxPendingNotifyChars.addLast(cscChar)
+            enableNextAuxNotification(activeGatt)
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun enableNextAuxNotification(activeGatt: BluetoothGatt) {
+            if (!hasBlePermissions()) return
+            while (auxPendingNotifyChars.isNotEmpty()) {
+                val ch = auxPendingNotifyChars.removeFirst()
+                activeGatt.setCharacteristicNotification(ch, true)
+                val ccc = ch.getDescriptor(FtmsUuids.CCC_DESCRIPTOR)
+                if (ccc != null) {
+                    val ok = writeDescriptorCompat(activeGatt, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    if (ok) return // wait for onDescriptorWrite before enabling next characteristic
+                }
+            }
+        }
+
+        override fun onDescriptorWrite(
+            activeGatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            enableNextAuxNotification(activeGatt)
         }
 
         @Deprecated("Deprecated in API 33")
@@ -1104,7 +1423,7 @@ class BleTrainerManager(
         ) {
             @Suppress("DEPRECATION")
             val bytes = characteristic.value ?: return
-            handleCharacteristicBytes(characteristic.uuid, bytes)
+            handleCharacteristicBytes(characteristic.uuid, bytes, isAuxSensor = true)
         }
 
         override fun onCharacteristicChanged(
@@ -1112,7 +1431,7 @@ class BleTrainerManager(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            handleCharacteristicBytes(characteristic.uuid, value)
+            handleCharacteristicBytes(characteristic.uuid, value, isAuxSensor = true)
         }
     }
 }

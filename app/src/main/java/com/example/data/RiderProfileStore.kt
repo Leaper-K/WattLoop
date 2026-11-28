@@ -22,6 +22,11 @@ class RiderProfileStore(private val context: Context) {
         val SKIN_TONE = stringPreferencesKey("avatar_skin")
         val JERSEY_COLOR = stringPreferencesKey("avatar_jersey")
         val CONFIGURED_UIDS = stringSetPreferencesKey("nickname_configured_uids")
+        val PLAYLIST_URL = stringPreferencesKey("custom_playlist_url")
+    }
+
+    val playlistUrlFlow: Flow<String> = context.riderProfileDataStore.data.map { prefs ->
+        prefs[Keys.PLAYLIST_URL].orEmpty()
     }
 
     val profileFlow: Flow<RiderProfile> = context.riderProfileDataStore.data.map { prefs ->
@@ -64,6 +69,12 @@ class RiderProfileStore(private val context: Context) {
     suspend fun updateFtp(ftpWatts: Int) {
         context.riderProfileDataStore.edit { prefs ->
             prefs[Keys.FTP_WATTS] = ftpWatts.coerceIn(80, 550)
+        }
+    }
+
+    suspend fun savePlaylistUrl(url: String) {
+        context.riderProfileDataStore.edit { prefs ->
+            prefs[Keys.PLAYLIST_URL] = url.trim().take(300)
         }
     }
 }

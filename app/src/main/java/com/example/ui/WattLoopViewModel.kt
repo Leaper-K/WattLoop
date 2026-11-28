@@ -2,6 +2,9 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.RaceSoundtrackEngine
@@ -124,6 +127,12 @@ class WattLoopViewModel(
     val isVoiceSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
     val isAudioEnabled: StateFlow<Boolean> = soundtrackEngine.isAudioEnabled
     val soundtrackTheme: StateFlow<SoundtrackTheme> = soundtrackEngine.selectedTheme
+    val customPlaylistUrl: StateFlow<String> = profileStore.playlistUrlFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = ""
+        )
 
     val stravaQueue = StravaUploadQueue(application.applicationContext)
     val pendingStravaCount: StateFlow<Int> = stravaQueue.pendingUploads
@@ -548,6 +557,64 @@ class WattLoopViewModel(
         _statusMessage.value = "Music Theme: ${next.displayName}"
     }
 
+    fun openMusicPlayer(context: Context) {
+        soundtrackEngine.setAudioEnabled(false)
+        val knownPackages = listOf(
+            "com.spotify.music",
+            "com.google.android.apps.youtube.music",
+            "com.apple.android.music",
+            "com.amazon.mp3"
+        )
+        for (pkg in knownPackages) {
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching {
+                    context.startActivity(launch)
+                    _statusMessage.value = "In-app music muted • Opened music player"
+                    return
+                }
+            }
+        }
+        val selectorIntent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val fallbackIntent = Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = runCatching { context.startActivity(selectorIntent) }.isSuccess ||
+            runCatching { context.startActivity(fallbackIntent) }.isSuccess
+        if (!launched) {
+            openCyclingPlaylist(context, customPlaylistUrl.value)
+        } else {
+            _statusMessage.value = "In-app music muted • Opened music player"
+        }
+    }
+
+    fun openCyclingPlaylist(context: Context, rawUrl: String) {
+        soundtrackEngine.setAudioEnabled(false)
+        val trimmed = rawUrl.trim()
+        if (trimmed != customPlaylistUrl.value) {
+            viewModelScope.launch {
+                profileStore.savePlaylistUrl(trimmed)
+            }
+        }
+        val resolvedUrl = when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("spotify:") -> trimmed
+            trimmed.isNotBlank() -> "https://$trimmed"
+            else -> "https://open.spotify.com/search/indoor%20cycling%20sprint%20workout"
+        }
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(resolvedUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(viewIntent)
+            _statusMessage.value = "In-app music muted • Opened cycling playlist"
+        } catch (e: Exception) {
+            _statusMessage.value = "Could not open playlist link: ${e.localizedMessage ?: "invalid URL"}"
+        }
+    }
+
     fun retryPendingStravaUploads() {
         val items = stravaQueue.pendingUploads.value
         if (items.isEmpty()) return
@@ -629,6 +696,7 @@ class WattLoopViewModel(
                 _needsNicknameSetup.value = false
             }
             val result = cloudRepo.saveUserProfile(currentUserId, profile)
+            cloudRepo.syncNicknameToMyLeagues(profile)
             if (result.isFailure) {
                 _statusMessage.value = "Saved locally; cloud profile sync failed."
             }
@@ -644,6 +712,7 @@ class WattLoopViewModel(
             profileStore.markNicknameConfigured(currentUserId)
             _needsNicknameSetup.value = false
             val result = cloudRepo.saveUserProfile(currentUserId, updated)
+            cloudRepo.syncNicknameToMyLeagues(updated)
             _statusMessage.value = if (result.isSuccess) {
                 "Welcome, ${updated.nickname}! Your Rider ID is $riderUniqueIdLabel"
             } else {
@@ -781,9 +850,10 @@ class WattLoopViewModel(
             appendLine()
             appendLine(
                 "📊 P${snap.playerRank}/${snap.riders.size}$modeExtra • ${snap.avgPlayerWatts}W avg • " +
+                    "${"%.1f".format(snap.avgPlayerSpeedKmh)} km/h avg • +${snap.playerElevationGainMeters.roundToInt()}m climbed • " +
                     "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max$hrExtra"
             )
-            append("Recorded on WattLoop v1.9")
+            append("Recorded on WattLoop v2.0")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
@@ -1048,7 +1118,19 @@ class WattLoopViewModel(
                     )
                 }
 
-                val isSprint = nowMs < manual.boostActiveUntilMs || snapWithVoice.player.powerWatts > 340
+                val lapDist = snapWithVoice.player.distanceMeters % snapWithVoice.circuit.totalLengthMeters
+                val inPointsSprintZone = snapWithVoice.raceMode.isPointsRace &&
+                    lapDist >= (snapWithVoice.circuit.totalLengthMeters - 1000f)
+                val inFinalKick = !snapWithVoice.raceMode.isFreeRide &&
+                    snapWithVoice.player.distanceMeters >= (snapWithVoice.targetDistanceMeters - 650f)
+                val sprintWattsThreshold = (riderProfile.value.ftpWatts * 1.18f).toInt().coerceAtLeast(260)
+                val isSprint = nowMs < manual.boostActiveUntilMs ||
+                    snapWithVoice.playerBoostRemainingSec > 0f ||
+                    inPointsSprintZone ||
+                    inFinalKick ||
+                    snapWithVoice.player.powerWatts >= sprintWattsThreshold
+                soundtrackEngine.setSprintTempo(!snapWithVoice.isFinished && isSprint)
+
                 val nearSummitOrPrime = snapWithVoice.activeBannerText != null
                 val crowdIntensity = when {
                     nearSummitOrPrime -> 1.0f
@@ -1648,12 +1730,15 @@ class WattLoopViewModel(
                 )
 
                 if (isTrainerConnected && next.isRunning) {
-                    if (next.isErgEnabled && (next.targetWatts != lastSentTargetW || !lastSentErg)) {
-                        bleManager.setTargetPowerWatts(next.targetWatts)
-                        lastSentTargetW = next.targetWatts
-                        lastSentErg = true
-                    } else if (!next.isErgEnabled && lastSentErg) {
-                        bleManager.updateSimulatedIncline(0f, forceSend = true)
+                    if (next.isErgEnabled) {
+                        // Re-assert target power on every change AND every 4s so dropped packets self-heal
+                        if (next.targetWatts != lastSentTargetW || !lastSentErg || next.elapsedSeconds % 4 == 0) {
+                            bleManager.setTargetPowerWatts(next.targetWatts)
+                            lastSentTargetW = next.targetWatts
+                            lastSentErg = true
+                        }
+                    } else if (lastSentErg) {
+                        bleManager.setTargetResistanceLevel(next.manualResistanceLevel)
                         lastSentErg = false
                     }
                 }
@@ -1694,8 +1779,16 @@ class WattLoopViewModel(
             if (next.isErgEnabled) {
                 bleManager.setTargetPowerWatts(next.targetWatts)
             } else {
-                bleManager.updateSimulatedIncline(0f, forceSend = true)
+                bleManager.setTargetResistanceLevel(next.manualResistanceLevel)
             }
+        }
+    }
+
+    fun adjustTrainingManualResistance(delta: Float) {
+        val next = TrainingEngine.adjustManualResistance(_trainingState.value, delta)
+        _trainingState.value = next
+        if (!next.isErgEnabled && bleState.value.connectionState == BleConnectionState.CONNECTED) {
+            bleManager.setTargetResistanceLevel(next.manualResistanceLevel)
         }
     }
 
@@ -1703,8 +1796,10 @@ class WattLoopViewModel(
         val next = TrainingEngine.skipBlock(_trainingState.value)
         _trainingState.value = next
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
-            if (next.isFinished || !next.isErgEnabled) {
+            if (next.isFinished) {
                 bleManager.updateSimulatedIncline(0f, forceSend = true)
+            } else if (!next.isErgEnabled) {
+                bleManager.setTargetResistanceLevel(next.manualResistanceLevel)
             } else {
                 bleManager.setTargetPowerWatts(next.targetWatts)
             }
@@ -1782,8 +1877,8 @@ class WattLoopViewModel(
                 appendLine(session.workout.description)
             }
             appendLine()
-            appendLine("📊 ${session.avgWatts}W avg • ${session.avgCadenceRpm} RPM • ${"%.2f".format(session.distanceMeters / 1000f)} km$hrExtra")
-            append("Recorded on WattLoop v1.9")
+            appendLine("📊 ${session.avgWatts}W avg • ${"%.1f".format(session.avgSpeedKmh)} km/h avg • ${session.avgCadenceRpm} RPM • ${"%.2f".format(session.distanceMeters / 1000f)} km$hrExtra")
+            append("Recorded on WattLoop v2.0")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
@@ -1829,6 +1924,7 @@ class WattLoopViewModel(
             )
         }
         voiceManager.stopVoiceChat()
+        soundtrackEngine.setSprintTempo(false)
         soundtrackEngine.stop()
         steeringManager.stop()
         bleManager.updateSimulatedIncline(0f, forceSend = true)
@@ -1848,6 +1944,7 @@ class WattLoopViewModel(
         trainingLoopJob?.cancel()
         roomWatcherJob?.cancel()
         voiceManager.stopVoiceChat()
+        soundtrackEngine.setSprintTempo(false)
         soundtrackEngine.stop()
         _activeRoomCode.value = null
         bleManager.disconnect()
@@ -1860,6 +1957,7 @@ class WattLoopViewModel(
         trainingLoopJob?.cancel()
         roomWatcherJob?.cancel()
         voiceManager.stopVoiceChat()
+        soundtrackEngine.setSprintTempo(false)
         soundtrackEngine.stop()
         steeringManager.stop()
         bleManager.disconnect()

@@ -66,9 +66,10 @@ object AiWorkoutGenerator {
             }
             Rules:
             - Always include a warmup and cooldown unless the user explicitly asks not to.
-            - Expand repeated intervals into individual work/rest blocks (max 28 blocks).
+            - Expand repeated intervals into individual work/rest blocks (max 60 blocks).
+            - For micro-intervals like 40/20, 30/30, or 30/15, use exact second durations (e.g. 40s work / 20s float) grouped into 2-3 sets with a 3-4 minute recovery spin between sets.
             - Keep startPercentFtp and endPercentFtp between 40 and 180.
-            - Keep durationSec between 20 and 3600.
+            - Keep durationSec between 10 and 3600.
         """.trimIndent()
 
         val requestJson = JSONObject().apply {
@@ -126,11 +127,11 @@ object AiWorkoutGenerator {
         val obj = JSONObject(cleaned)
         val blocksArr = obj.optJSONArray("blocks") ?: return null
         val blocks = buildList {
-            for (i in 0 until blocksArr.length().coerceAtMost(32)) {
+            for (i in 0 until blocksArr.length().coerceAtMost(64)) {
                 val b = blocksArr.optJSONObject(i) ?: continue
                 val startPct = b.optInt("startPercentFtp", 70).coerceIn(40, 200)
                 val endPct = b.optInt("endPercentFtp", startPct).coerceIn(40, 200)
-                val duration = b.optInt("durationSec", 180).coerceIn(15, 3600)
+                val duration = b.optInt("durationSec", 180).coerceIn(10, 3600)
                 val type = runCatching {
                     BlockType.valueOf(b.optString("type", BlockType.STEADY.name).uppercase())
                 }.getOrDefault(BlockType.STEADY)
@@ -166,12 +167,17 @@ object AiWorkoutGenerator {
         val minutesMatch = Regex("""(\d{2,3})\s*(min|m\b)""").find(lower)
         val totalMin = minutesMatch?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(15, 120) ?: 40
 
+        val slashMatch = Regex("""\b(\d{2})\s*/\s*(\d{2})\b""").find(lower)
+        val slashOnSec = slashMatch?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 10..90 }
+        val slashOffSec = slashMatch?.groupValues?.get(2)?.toIntOrNull()?.takeIf { it in 10..90 }
+
         val repeatMatch = Regex("""(\d+)\s*[x×]\s*(\d+)\s*(min|m|sec|s)?""").find(lower)
-        val reps = repeatMatch?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(2, 12)
+        val reps = repeatMatch?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(2, 16)
         val repDurRaw = repeatMatch?.groupValues?.get(2)?.toIntOrNull()
         val repUnit = repeatMatch?.groupValues?.get(3).orEmpty()
 
         val (category, workPct, restPct, workLabel) = when {
+            slashOnSec != null && slashOffSec != null -> Quad("Anaerobic", 125, 55, "Surge")
             "vo2" in lower || "115" in lower || "120" in lower -> Quad("VO2 Max", 115, 52, "VO2 Effort")
             "sprint" in lower || "anaerobic" in lower || "40/20" in lower -> Quad("Anaerobic", 130, 52, "Sprint Surge")
             "threshold" in lower || "ftp" in lower -> Quad("Threshold", 100, 55, "Threshold")
@@ -186,7 +192,44 @@ object AiWorkoutGenerator {
         val blocks = mutableListOf<WorkoutBlock>()
         blocks += WorkoutBlock(label = "Warmup Ramp", durationSec = warmupSec, startPercentFtp = 48, endPercentFtp = 72, targetCadenceRpm = 88, type = BlockType.WARMUP)
 
-        if (reps != null && repDurRaw != null) {
+        if (slashOnSec != null && slashOffSec != null) {
+            val mainBudgetSec = ((totalMin * 60) - warmupSec - cooldownSec).coerceAtLeast(360)
+            val cycleSec = (slashOnSec + slashOffSec).coerceAtLeast(20)
+            val setCount = if (mainBudgetSec >= 22 * 60) 3 else 2
+            val midRecoverySec = if (mainBudgetSec >= 16 * 60) 4 * 60 else 3 * 60
+            val workBudgetSec = (mainBudgetSec - midRecoverySec * (setCount - 1)).coerceAtLeast(cycleSec * setCount * 4)
+            val repsPerSet = (reps ?: (workBudgetSec / (setCount * cycleSec))).coerceIn(4, 12)
+            repeat(setCount) { setIdx ->
+                repeat(repsPerSet) { repIdx ->
+                    blocks += WorkoutBlock(
+                        label = "Set ${setIdx + 1} • $workLabel ${repIdx + 1}",
+                        durationSec = slashOnSec,
+                        startPercentFtp = workPct,
+                        endPercentFtp = workPct,
+                        targetCadenceRpm = 102,
+                        type = BlockType.INTERVAL_WORK
+                    )
+                    blocks += WorkoutBlock(
+                        label = "Float",
+                        durationSec = slashOffSec,
+                        startPercentFtp = restPct,
+                        endPercentFtp = restPct,
+                        targetCadenceRpm = 82,
+                        type = BlockType.INTERVAL_REST
+                    )
+                }
+                if (setIdx < setCount - 1) {
+                    blocks += WorkoutBlock(
+                        label = "Mid-Set Recovery",
+                        durationSec = midRecoverySec,
+                        startPercentFtp = 52,
+                        endPercentFtp = 52,
+                        targetCadenceRpm = 82,
+                        type = BlockType.INTERVAL_REST
+                    )
+                }
+            }
+        } else if (reps != null && repDurRaw != null) {
             val workSec = if (repUnit.startsWith("s")) repDurRaw.coerceIn(15, 300) else (repDurRaw * 60).coerceIn(60, 1800)
             val restSec = (workSec * 0.55f).roundToInt().coerceIn(20, 300)
             repeat(reps) { idx ->

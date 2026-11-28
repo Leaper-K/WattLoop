@@ -69,7 +69,12 @@ enum class TerrainPropType {
     SPECTATOR_TENT,
     BOULDER,
     POND,
-    WINDMILL
+    WINDMILL,
+    SPECTATOR_FAN,
+    CROWD_BARRIER,
+    TEAM_CAR,
+    HAY_BALE,
+    GIANT_BIKE_WHEEL
 }
 
 data class TerrainProp(
@@ -304,31 +309,137 @@ object CircuitGenerator {
             Color(0xFFFF5A36),
             Color(0xFF166AFE),
             Color(0xFFFFC933),
-            Color(0xFFA259FF)
+            Color(0xFFA259FF),
+            Color(0xFF10B981),
+            Color(0xFFC8F526)
         )
 
-        val props = ArrayList<TerrainProp>(220)
+        val props = ArrayList<TerrainProp>(620)
+        val halfRoad = roadWidth * 0.5f
 
-        // First place trackside spectator tents & windmills near scenic points
-        for (i in samples.indices step 22) {
+        // 1. Trackside Fan Zones, Barriers, Waving Spectators & Cycling Props (visible in Chase Cam!)
+        for (i in samples.indices) {
+            val s = samples[i]
+            val dist = s.distanceMeters
+            val nearStartFinish = dist <= 180f || dist >= CIRCUIT_LENGTH_METERS - 220f
+            val inSprintKilometer = dist in (CIRCUIT_LENGTH_METERS - 1020f)..(CIRCUIT_LENGTH_METERS - 220f)
+            val onSteepClimb = s.gradePercent >= 3.2f
+            val sharpCorner = kotlin.math.abs(s.curvature) >= 0.0075f
+
+            // Crowd barriers along finish straight and steep KOM fan corridors
+            if ((nearStartFinish && i % 2 == 0) || (onSteepClimb && i % 5 == 0)) {
+                for (side in listOf(-1f, 1f)) {
+                    if (!nearStartFinish && rng.nextFloat() < 0.35f) continue
+                    val barrierOffset = halfRoad + 1.65f
+                    val nx = -sin(s.tangentRad) * side
+                    val ny = cos(s.tangentRad) * side
+                    val bx = s.xMeters + nx * barrierOffset
+                    val by = s.yMeters + ny * barrierOffset
+                    if (isClearOfRoad(bx, by, samples, halfRoad + 1.0f)) {
+                        props.add(
+                            TerrainProp(
+                                xMeters = bx,
+                                yMeters = by,
+                                scale = 1.0f,
+                                rotationRad = s.tangentRad,
+                                type = TerrainPropType.CROWD_BARRIER,
+                                accentColor = tentColors[rng.nextInt(tentColors.size)]
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Animated waving spectators lining start/finish, climbs, sprint zone, and scenic corners
+            val fanChance = when {
+                nearStartFinish -> 0.85f
+                onSteepClimb -> 0.65f
+                inSprintKilometer -> 0.55f
+                i % 7 == 0 -> 0.45f
+                else -> 0f
+            }
+            if (fanChance > 0f && rng.nextFloat() < fanChance) {
+                val bothSides = nearStartFinish || (onSteepClimb && rng.nextBoolean())
+                val sides = if (bothSides) listOf(-1f, 1f) else listOf(if (rng.nextBoolean()) 1f else -1f)
+                for (side in sides) {
+                    val fanCount = if (nearStartFinish) 2 else 1
+                    repeat(fanCount) { fi ->
+                        val alongJitter = (fi - 0.5f) * 3.2f
+                        val fanOffset = halfRoad + 2.8f + rng.nextFloat() * 2.6f
+                        val nx = -sin(s.tangentRad) * side
+                        val ny = cos(s.tangentRad) * side
+                        val fx = s.xMeters + cos(s.tangentRad) * alongJitter + nx * fanOffset
+                        val fy = s.yMeters + sin(s.tangentRad) * alongJitter + ny * fanOffset
+                        if (isClearOfRoad(fx, fy, samples, halfRoad + 2.1f)) {
+                            // Face toward the road centerline
+                            val faceAngle = s.tangentRad + (if (side > 0f) -PI.toFloat() * 0.5f else PI.toFloat() * 0.5f)
+                            props.add(
+                                TerrainProp(
+                                    xMeters = fx,
+                                    yMeters = fy,
+                                    scale = rng.nextFloat() * 0.22f + 0.92f,
+                                    rotationRad = faceAngle,
+                                    type = TerrainPropType.SPECTATOR_FAN,
+                                    accentColor = tentColors[rng.nextInt(tentColors.size)]
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Hay bales on sharp outside corners
+            if (sharpCorner && i % 3 == 0) {
+                val outside = if (s.curvature > 0f) -1f else 1f
+                val baleOffset = halfRoad + 2.5f + rng.nextFloat() * 1.4f
+                val nx = -sin(s.tangentRad) * outside
+                val ny = cos(s.tangentRad) * outside
+                val hx = s.xMeters + nx * baleOffset
+                val hy = s.yMeters + ny * baleOffset
+                if (isClearOfRoad(hx, hy, samples, halfRoad + 1.8f)) {
+                    props.add(
+                        TerrainProp(
+                            xMeters = hx,
+                            yMeters = hy,
+                            scale = rng.nextFloat() * 0.25f + 0.9f,
+                            rotationRad = rng.nextFloat() * PI.toFloat(),
+                            type = TerrainPropType.HAY_BALE,
+                            accentColor = Color(0xFFF59E0B)
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2. Roadside Cycling Landmarks: Team Support Cars, Giant Bike Wheels, Tents, Cottages & Windmills
+        for (i in samples.indices step 14) {
             val s = samples[i]
             val side = if (rng.nextBoolean()) 1f else -1f
-            val offset = roadWidth * 0.5f + rng.nextFloat() * 14f + 12f
+            val isCarSpot = i % 42 == 14
+            val isBikeMonument = i % 56 == 28
+            val offset = when {
+                isCarSpot -> halfRoad + 4.4f
+                isBikeMonument -> halfRoad + 7.5f
+                else -> halfRoad + rng.nextFloat() * 11f + 9f
+            }
             val nx = -sin(s.tangentRad) * side
             val ny = cos(s.tangentRad) * side
             val px = s.xMeters + nx * offset
             val py = s.yMeters + ny * offset
-            if (isClearOfRoad(px, py, samples, roadWidth * 0.5f + 9f)) {
+            val clearance = if (isCarSpot) halfRoad + 3.2f else halfRoad + 6.5f
+            if (isClearOfRoad(px, py, samples, clearance)) {
                 val type = when {
-                    i % 44 == 0 -> TerrainPropType.SPECTATOR_TENT
-                    s.gradePercent > 3.5f -> TerrainPropType.WINDMILL
+                    isCarSpot -> TerrainPropType.TEAM_CAR
+                    isBikeMonument -> TerrainPropType.GIANT_BIKE_WHEEL
+                    i % 28 == 0 -> TerrainPropType.SPECTATOR_TENT
+                    s.gradePercent > 3.2f -> TerrainPropType.WINDMILL
                     else -> TerrainPropType.COTTAGE
                 }
                 props.add(
                     TerrainProp(
                         xMeters = px,
                         yMeters = py,
-                        scale = rng.nextFloat() * 0.35f + 0.85f,
+                        scale = rng.nextFloat() * 0.28f + 0.88f,
                         rotationRad = s.tangentRad,
                         type = type,
                         accentColor = tentColors[rng.nextInt(tentColors.size)]
@@ -337,25 +448,57 @@ object CircuitGenerator {
             }
         }
 
-        // Scatter natural terrain props across the miniature world
+        // 3. Dense Roadside Tree Groves (10.5m..26m from road centerline so Chase Cam feels lush & alive)
+        for (i in samples.indices step 3) {
+            val s = samples[i]
+            for (side in listOf(-1f, 1f)) {
+                if (rng.nextFloat() < 0.32f) continue
+                val treeOffset = halfRoad + 4.8f + rng.nextFloat() * 15.5f
+                val jitterAlong = (rng.nextFloat() - 0.5f) * 6f
+                val nx = -sin(s.tangentRad) * side
+                val ny = cos(s.tangentRad) * side
+                val tx = s.xMeters + cos(s.tangentRad) * jitterAlong + nx * treeOffset
+                val ty = s.yMeters + sin(s.tangentRad) * jitterAlong + ny * treeOffset
+                if (!isClearOfRoad(tx, ty, samples, halfRoad + 4.2f)) continue
+                val treeType = when {
+                    rng.nextFloat() < 0.12f -> TerrainPropType.BOULDER
+                    biome == CircuitBiome.ALPINE_SWITCHBACKS && rng.nextFloat() < 0.72f -> TerrainPropType.PINE_TREE
+                    rng.nextBoolean() -> TerrainPropType.PINE_TREE
+                    else -> TerrainPropType.ROUND_TREE
+                }
+                props.add(
+                    TerrainProp(
+                        xMeters = tx,
+                        yMeters = ty,
+                        scale = rng.nextFloat() * 0.50f + 0.72f,
+                        rotationRad = rng.nextFloat() * (2f * PI.toFloat()),
+                        type = treeType,
+                        accentColor = tentColors[rng.nextInt(tentColors.size)]
+                    )
+                )
+            }
+        }
+
+        // 4. Scatter background terrain props across the broader miniature world for Overview Cam
         var attempts = 0
-        while (props.size < 220 && attempts < 1400) {
+        val targetTotalProps = props.size + 190
+        while (props.size < targetTotalProps && attempts < 1400) {
             attempts++
             val px = rng.nextFloat() * (maxX - minX) + minX
             val py = rng.nextFloat() * (maxY - minY) + minY
-            if (!isClearOfRoad(px, py, samples, roadWidth * 0.5f + 12f)) continue
+            if (!isClearOfRoad(px, py, samples, halfRoad + 14f)) continue
 
             val roll = rng.nextFloat()
             val type = when {
-                roll < 0.34f -> TerrainPropType.PINE_TREE
-                roll < 0.68f -> TerrainPropType.ROUND_TREE
+                roll < 0.36f -> TerrainPropType.PINE_TREE
+                roll < 0.70f -> TerrainPropType.ROUND_TREE
                 roll < 0.82f -> TerrainPropType.BOULDER
                 roll < 0.90f -> TerrainPropType.POND
                 roll < 0.96f -> TerrainPropType.COTTAGE
                 else -> TerrainPropType.WINDMILL
             }
 
-            if (type == TerrainPropType.POND && !isClearOfRoad(px, py, samples, roadWidth * 0.5f + 26f)) {
+            if (type == TerrainPropType.POND && !isClearOfRoad(px, py, samples, halfRoad + 26f)) {
                 continue
             }
 

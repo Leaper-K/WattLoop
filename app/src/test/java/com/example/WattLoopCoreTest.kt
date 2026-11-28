@@ -698,13 +698,102 @@ class WattLoopCoreTest {
         val ghostAfter = pbSnap.riders.first { it.shortCode == "PR" }
         assertTrue("PB Ghost should advance smoothly", ghostAfter.distanceMeters > 0f)
 
-        // Soundtrack themes cycle + crowd cheer/jeer/shift FX don't throw
+        // Soundtrack themes cycle + sprint tempo + crowd cheer/jeer/shift FX don't throw
         val audio = com.example.audio.RaceSoundtrackEngine(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
         val initialTheme = audio.selectedTheme.value
         val nextTheme = audio.cycleTheme()
         assertTrue(nextTheme != initialTheme)
+        audio.setSprintTempo(true)
+        assertTrue(audio.isSprintTempo())
+        audio.setSprintTempo(false)
+        assertTrue(!audio.isSprintTempo())
         audio.triggerCrowdCheer()
         audio.triggerCrowdJeer()
         audio.triggerShiftClick()
+    }
+
+    @Test
+    fun aiWorkoutFallback_40_20_generatesTrueMicroSprintSplitNotTempoBlocks() {
+        val sprint4020 = com.example.training.AiWorkoutGenerator.buildDeterministicFallback(
+            "30 min 40/20 sprint intervals"
+        )
+        assertEquals("Anaerobic", sprint4020.category)
+        val workBlocks = sprint4020.blocks.filter { it.type == com.example.training.BlockType.INTERVAL_WORK }
+        val floatBlocks = sprint4020.blocks.filter { it.label == "Float" }
+        assertTrue("Should generate >= 12 micro-sprint 40s blocks (was ${workBlocks.size})", workBlocks.size >= 12)
+        assertTrue("Every work block must be 40s, NOT 7.5 min (450s)", workBlocks.all { it.durationSec == 40 })
+        assertTrue("Every float block must be 20s", floatBlocks.isNotEmpty() && floatBlocks.all { it.durationSec == 20 })
+        assertTrue("Should include Mid-Set Recovery between sets", sprint4020.blocks.any { it.label == "Mid-Set Recovery" })
+    }
+
+    @Test
+    fun crankCadenceTracker_prioritizes90RpmCrankSensorOver65RpmTrainerEstimate() {
+        val tracker = com.example.ble.BleTrainerManager.CrankCadenceTracker()
+        val t0 = 10_000L
+        // Initial sample seeds revolutions
+        tracker.onCrankSample("AUX_CSC", crankRevs = 100, crankTime1024 = 1000, nowMs = t0)
+        // 3 crank revolutions over 2.0 seconds (2048 ticks @ 1/1024s) = 90 RPM
+        val computed = tracker.onCrankSample("AUX_CSC", crankRevs = 103, crankTime1024 = 3048, nowMs = t0 + 2000L)
+        assertEquals(90, computed)
+
+        // Even when primary CPS sends conflicting numbers or FTMS trainer estimates 65 RPM, Aux Crank wins!
+        tracker.onCrankSample("PRIMARY_CPS", crankRevs = 10, crankTime1024 = 500, nowMs = t0 + 2100L)
+        tracker.onCrankSample("PRIMARY_CPS", crankRevs = 12, crankTime1024 = 2300, nowMs = t0 + 2200L)
+
+        val (resolvedRpm, source) = tracker.resolvePreferredCadence(
+            nowMs = t0 + 2300L,
+            trainerFtmsCadenceRpm = 65,
+            fallbackCurrentRpm = 65
+        )
+        assertEquals("Dedicated 90 RPM crank sensor must override 65 RPM trainer FTMS estimate", 90, resolvedRpm)
+        assertEquals("Aux Crank", source)
+    }
+
+    @Test
+    fun ftmsControlPoint_andManualResistance_andGearNumbering_andElevationAndAvgSpeed() {
+        // 1. FTMS Control Point indication parsing & target resistance packet
+        val cpSuccess = FtmsProtocol.parseControlPointResponse(byteArrayOf(0x80.toByte(), 0x05, 0x01))!!
+        assertTrue(cpSuccess.isSuccess)
+        assertEquals(0x05, cpSuccess.requestOpcode)
+
+        val cpDenied = FtmsProtocol.parseControlPointResponse(byteArrayOf(0x80.toByte(), 0x05, 0x05))!!
+        assertTrue(cpDenied.isControlNotPermitted)
+
+        val resistPacket = FtmsProtocol.buildTargetResistancePacket(8.0f)
+        assertEquals(0x04.toByte(), resistPacket[0])
+        assertEquals(80.toByte(), resistPacket[1])
+
+        // 2. Virtual gears use clean 1..N numbering (1 = easiest)
+        assertEquals("1", com.example.game.VirtualDrivetrain.gearAt(0).label)
+
+        // 3. RaceEngine accumulates Elevation Climbed and Average Speed on hilly courses
+        val hilly = CircuitGenerator.generate(
+            StandardLap.OXYGEN_DEBT.canonicalSeed,
+            CircuitBiome.ALPINE_SWITCHBACKS,
+            StandardLap.OXYGEN_DEBT
+        )
+        // Verify rich roadside scenery (waving spectators, barriers, team cars, hay bales, bike wheels)
+        assertTrue("Circuit should have >350 world/roadside props (was ${hilly.props.size})", hilly.props.size > 350)
+        assertTrue(hilly.props.any { it.type == com.example.game.TerrainPropType.SPECTATOR_FAN })
+        assertTrue(hilly.props.any { it.type == com.example.game.TerrainPropType.CROWD_BARRIER })
+        assertTrue(hilly.props.any { it.type == com.example.game.TerrainPropType.TEAM_CAR })
+
+        var snap = RaceEngine.createInitialRace(hilly, RaceMode.CIRCUIT_5KM).copy(isRunning = true)
+        // Oxygen Debt climb starts at 450m; 1500 steps (75s @ 300W) rides ~720m well into the Alpine climb
+        repeat(1500) {
+            snap = RaceEngine.step(snap, dtSeconds = 0.05f, playerPowerWatts = 300, playerCadenceRpm = 90)
+        }
+        assertTrue("Average speed should be tracked (>10 km/h, was ${snap.avgPlayerSpeedKmh})", snap.avgPlayerSpeedKmh > 10f)
+        assertTrue("Elevation climbed should accumulate (>5m, was ${snap.playerElevationGainMeters})", snap.playerElevationGainMeters > 5f)
+
+        // 4. TrainingEngine tracks avgSpeedKmh & manual resistance adjustments
+        var tState = com.example.training.TrainingEngine.createSession(
+            com.example.training.WorkoutPresets.ALL.first(),
+            ftpWatts = 220
+        )
+        tState = com.example.training.TrainingEngine.tickOneSecond(tState, 220, 90, 145)
+        assertTrue(tState.avgSpeedKmh > 10f)
+        tState = com.example.training.TrainingEngine.adjustManualResistance(tState, 2f)
+        assertEquals(8.0f, tState.manualResistanceLevel, 0.01f)
     }
 }

@@ -88,7 +88,7 @@ class WorkoutStore(private val context: Context) {
                                 WorkoutBlock(
                                     id = b.optString("id").ifBlank { "blk_$j" },
                                     label = b.optString("label", "Block ${j + 1}"),
-                                    durationSec = b.optInt("durationSec", 300).coerceIn(15, 7200),
+                                    durationSec = b.optInt("durationSec", 300).coerceIn(10, 7200),
                                     startPercentFtp = b.optInt("startPercentFtp", 70).coerceIn(35, 220),
                                     endPercentFtp = b.optInt("endPercentFtp", b.optInt("startPercentFtp", 70)).coerceIn(35, 220),
                                     targetCadenceRpm = cadence,
