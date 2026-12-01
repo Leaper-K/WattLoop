@@ -1,4 +1,4 @@
-# WattLoop (v2.0)
+# WattLoop (v2.1)
 
 **WattLoop** is an Android indoor smart-bike trainer racing game and structured ERG training app built with Kotlin and Jetpack Compose. Connect a Bluetooth smart trainer (FTMS), standalone crank cadence/power sensor, heart rate monitor, and BLE virtual shifter—or ride in manual mode—to race AI pelotons, train with AI-built ERG intervals, and join live online lobbies across stylized cartoon circuits.
 
@@ -8,7 +8,7 @@
 
 ## Prompt History & Evolution
 
-WattLoop was iteratively designed and built through natural-language prompts, starting in Google AI Studio (v1.0–v1.2) and continuing in Antigravity (v1.3–v2.0):
+WattLoop was iteratively designed and built through natural-language prompts, starting in Google AI Studio (v1.0–v1.2) and continuing in Antigravity (v1.3–v2.1):
 
 ### 1. Core Concept & Smart Trainer Prototype (v1.0)
 > *"Build a simple bicycle racing game to use with an e-bike trainer, featuring real-time cadence and speed tracking and Bluetooth LE connectivity. Base it on a 5 km circuit loop with procedurally generated terrain, leaderboard integration with 5 computer-generated opponents like Micro Machines, cartoon graphics, a minimalist HUD for power output stats, and automatic trainer resistance based on the simulated incline of the virtual track."*
@@ -78,10 +78,22 @@ WattLoop was iteratively designed and built through natural-language prompts, st
 
 ---
 
+### 14. Treadmill Run Mode — FTPace, Pace Zones & Treadmill ERG (v2.1)
+> *"Add a Structured Running & Training Mode on top of the Everlast XV9 BLE FTMS bridge: FTPace tests and 6 pace zones, manual + automated incline with GAP, and a structured pace & incline workout player with safety-first console/safety-key handling."*
+
+- **Result:**
+  - **FTMS Treadmill Support:** Treadmill Data (`0x2ACD`) parsing, Target Speed (`0x02`), Target Inclination (`0x03`), Start (`0x07`) / Stop (`0x08`), and Fitness Machine Status (`0x2ADA`) decoding. Treadmills are never auto-started on connect.
+  - **FTPace & Zones:** Ramp Test (`+0.5 km/h`/min, 76% of best minute), 20-Min Threshold Test (95% of average), and manual pace / race-time (Riegel) entry seeding 6 pace zones in pace and `km/h`.
+  - **Treadmill ERG Player:** Block engine (time or distance, % FTPace ramps, incline ramps), 5-second audio/haptic pre-change warnings, ±10% intensity bias, GAP display & effort lock, outdoor Level-1 baseline, soft-start resume, and automatic back-off when the console or safety key takes over. Includes an offline Simulator Mode.
+  - **Library, Builder & History:** 7 run presets, custom run builder, local run history with time-in-zone, and Strava *Virtual Run* upload.
+
+---
+
 ## Key Features Overview
 
 - **4-Slot Bluetooth LE:** Simultaneous FTMS Smart Trainer, BLE Heart Rate Monitor, Aux Power/Cadence sensor, and BLE Virtual Shifter—plus on-screen manual pedal mode.
 - **5 Race Formats + Structured ERG Training:** *5 km Scratch*, *25 km Points Race*, *KOM Challenge*, *20 km Time Trial*, *Free Ride*, *FTP Ramp Test*, 6 ERG presets, custom block builder, and AI Workout Coach.
+- **Treadmill Run Mode:** FTMS treadmill speed & incline control (Everlast XV9 bridge), FTPace Ramp / 20-Min tests, 6 pace zones, 7 run presets, custom run builder, GAP effort lock, and run history.
 - **6 Courses & Living Cartoon World:** 5 signature elevation profiles + *Col du Watt* + procedural seeds across 3 biomes (*Sunny Toybox*, *Alpine Ridge*, *Coastal Loop*) with waving spectators, cycling landmarks, and Mario Kart-style 3D Chase Cam or Overhead Cam.
 - **Online Multiplayer, Leagues & Strava:** 5-player live rooms with UDP voice chat, club leagues with Google Sheets CSV export, and 1 Hz `.TCX` Strava uploads with offline queueing.
 

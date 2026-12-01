@@ -18,6 +18,7 @@ data class ScannedTrainerDevice(
     val supportsCps: Boolean,
     val supportsHrm: Boolean = false,
     val supportsShifter: Boolean = false,
+    val isTreadmill: Boolean = false,
     val device: BluetoothDevice? = null
 )
 
@@ -35,7 +36,15 @@ data class TrainerTelemetry(
     val lastSentHexCommand: String = "--",
     val controlGranted: Boolean = false,
     val ergLocked: Boolean = false,
-    val cadenceSourceLabel: String = "--"
+    val cadenceSourceLabel: String = "--",
+    // Treadmill (FTMS Treadmill Data 0x2ACD)
+    val treadmillSpeedKmh: Float = 0f,
+    val treadmillInclinePercent: Float = 0f,
+    val treadmillDistanceMeters: Int = 0,
+    val treadmillElevationGainMeters: Float = 0f,
+    val lastTreadmillPacketMillis: Long = 0L,
+    val lastSentTargetSpeedKmh: Float = 0f,
+    val lastSentInclinePercent: Float = 0f
 )
 
 data class BleUiState(
@@ -56,6 +65,7 @@ data class BleUiState(
     val connectedShifterName: String? = null,
     val connectedShifterAddress: String? = null,
     val supportsResistanceControl: Boolean = false,
+    val isTreadmill: Boolean = false,
     val discoveredDevices: List<ScannedTrainerDevice> = emptyList(),
     val telemetry: TrainerTelemetry = TrainerTelemetry(),
     val statusMessage: String = "No smart trainer connected"

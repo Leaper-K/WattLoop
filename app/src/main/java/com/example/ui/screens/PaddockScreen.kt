@@ -150,15 +150,16 @@ fun PaddockScreen(
     onClearRecords: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -370,11 +371,9 @@ fun PaddockScreen(
 
         // Sticky bottom Launch CTA
         Surface(
-            color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+            color = MaterialTheme.colorScheme.background,
             shadowElevation = 10.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxWidth()
         ) {
             Box(
                 modifier = Modifier

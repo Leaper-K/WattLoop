@@ -44,6 +44,8 @@ import com.example.strava.TcxWorkoutBuilder
 import com.example.strava.WorkoutTrackpoint
 import com.example.ui.screens.OverallFinishRecord
 import com.example.training.AiWorkoutGenerator
+import com.example.running.RunWorkout
+import com.example.running.RunningController
 import com.example.training.StructuredWorkout
 import com.example.training.TrainingEngine
 import com.example.training.TrainingSessionState
@@ -77,12 +79,14 @@ enum class AppScreen {
     PADDOCK,
     RACE,
     RAMP_TEST,
-    TRAINING_SESSION
+    TRAINING_SESSION,
+    RUN_SESSION
 }
 
 enum class PaddockTab(val label: String) {
     RACE("Solo & Laps"),
     TRAIN("Train"),
+    RUN("Run"),
     LEAGUES("Leagues"),
     GROUP("Group (5)")
 }
@@ -107,6 +111,7 @@ class WattLoopViewModel(
 ) : AndroidViewModel(application) {
 
     val bleManager = BleTrainerManager(application.applicationContext, viewModelScope)
+    val runController = RunningController(application.applicationContext, bleManager, viewModelScope)
     val voiceManager = VoiceChatManager(application.applicationContext, viewModelScope)
     val soundtrackEngine = RaceSoundtrackEngine(viewModelScope)
     private val repository = RaceRecordRepository(
@@ -356,6 +361,7 @@ class WattLoopViewModel(
     private var trainingStartEpochMs = 0L
     private val trainingTrackpoints = mutableListOf<WorkoutTrackpoint>()
     private var pendingTrainingStravaUploadAfterAuth = false
+    private var pendingRunStravaUploadAfterAuth = false
     private var raceAnalyticsEndLogged = false
     private var rampAnalyticsEndLogged = false
     private var trainingAnalyticsEndLogged = false
@@ -403,6 +409,8 @@ class WattLoopViewModel(
             bleManager.shiftEvents.collect { delta ->
                 if (_currentScreen.value == AppScreen.RACE) {
                     shiftVirtualGear(delta)
+                } else if (_currentScreen.value == AppScreen.RUN_SESSION) {
+                    runController.nudgeSpeed(delta * 0.1f)
                 }
             }
         }
@@ -808,10 +816,14 @@ class WattLoopViewModel(
                 } else if (pendingTrainingStravaUploadAfterAuth && _trainingState.value.isFinished) {
                     pendingTrainingStravaUploadAfterAuth = false
                     uploadTrainingSessionToStravaInternal()
+                } else if (pendingRunStravaUploadAfterAuth && runController.session.value.isFinished) {
+                    pendingRunStravaUploadAfterAuth = false
+                    uploadRunToStravaInternal()
                 }
             }.onFailure { err ->
                 pendingStravaUploadAfterAuth = false
                 pendingTrainingStravaUploadAfterAuth = false
+                pendingRunStravaUploadAfterAuth = false
                 _statusMessage.value = err.message ?: "Strava authorization failed."
             }
         }
@@ -1909,6 +1921,96 @@ class WattLoopViewModel(
         }
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Treadmill Run mode
+    // ---------------------------------------------------------------------------------------
+
+    private fun prepareForRunSession() {
+        raceLoopJob?.cancel()
+        rampLoopJob?.cancel()
+        trainingLoopJob?.cancel()
+        soundtrackEngine.stop()
+        steeringManager.stop()
+        _stravaUploadedForRace.value = false
+        _stravaUploadFeedback.value = null
+        pendingRunStravaUploadAfterAuth = false
+        _currentScreen.value = AppScreen.RUN_SESSION
+        AnalyticsTracker.logActivityStarted(
+            mode = "run",
+            subMode = runController.session.value.kind.name,
+            usedBleTrainer = runController.isTreadmillConnected()
+        )
+    }
+
+    fun startRunWorkout(workout: RunWorkout) {
+        runController.startWorkout(workout)
+        prepareForRunSession()
+    }
+
+    fun startFreeRun() {
+        runController.startFreeRun()
+        prepareForRunSession()
+    }
+
+    fun startRunRampTest(baselineKmh: Float) {
+        runController.startRampTest(baselineKmh)
+        prepareForRunSession()
+    }
+
+    fun startRunThresholdTest(startKmh: Float) {
+        runController.startThresholdTest(startKmh)
+        prepareForRunSession()
+    }
+
+    fun exitRunSession() {
+        val s = runController.session.value
+        runController.exitSession()
+        AnalyticsTracker.logActivityEnded(
+            mode = "run",
+            subMode = s.kind.name,
+            durationSec = s.elapsedSec.toLong(),
+            completed = s.isFinished,
+            usedBleTrainer = runController.isTreadmillConnected(),
+            avgWatts = 0
+        )
+        _selectedTab.value = PaddockTab.RUN
+        _currentScreen.value = AppScreen.PADDOCK
+    }
+
+    fun uploadRunToStrava(context: Context) {
+        if (_isStravaUploading.value || _stravaUploadedForRace.value) return
+        if (!stravaState.value.isConnected) {
+            pendingRunStravaUploadAfterAuth = true
+            connectStrava(context)
+            return
+        }
+        viewModelScope.launch { uploadRunToStravaInternal() }
+    }
+
+    private suspend fun uploadRunToStravaInternal() {
+        _isStravaUploading.value = true
+        _stravaUploadFeedback.value = null
+        val payload = runController.buildStravaPayload()
+        val result = stravaManager.uploadTcxWorkout(
+            tcxXml = payload.tcxXml,
+            title = payload.title,
+            description = payload.description,
+            sportType = "VirtualRun"
+        )
+        _isStravaUploading.value = false
+        result.onSuccess { msg ->
+            _stravaUploadedForRace.value = true
+            _stravaUploadFeedback.value = msg
+            _statusMessage.value = msg
+            AnalyticsTracker.logStravaUpload(mode = "run", success = true)
+        }.onFailure { err ->
+            val msg = err.message ?: "Strava upload failed."
+            _stravaUploadFeedback.value = msg
+            _statusMessage.value = msg
+            AnalyticsTracker.logStravaUpload(mode = "run", success = false)
+        }
+    }
+
     fun exitToPaddock() {
         raceLoopJob?.cancel()
         if (!raceAnalyticsEndLogged && _currentScreen.value == AppScreen.RACE) {
@@ -1943,6 +2045,7 @@ class WattLoopViewModel(
         rampLoopJob?.cancel()
         trainingLoopJob?.cancel()
         roomWatcherJob?.cancel()
+        runController.exitSession()
         voiceManager.stopVoiceChat()
         soundtrackEngine.setSprintTempo(false)
         soundtrackEngine.stop()
@@ -1956,6 +2059,7 @@ class WattLoopViewModel(
         rampLoopJob?.cancel()
         trainingLoopJob?.cancel()
         roomWatcherJob?.cancel()
+        runController.release()
         voiceManager.stopVoiceChat()
         soundtrackEngine.setSprintTempo(false)
         soundtrackEngine.stop()

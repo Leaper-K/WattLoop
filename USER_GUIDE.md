@@ -49,11 +49,25 @@ Use the bottom navigation bar (or side rail on tablets/landscape) to switch betw
 - **AI Workout Builder:** Type what you want in plain English (e.g., *"30 min 40/20 sprint intervals"* or *"45 min climbing sweet spot 3x8 min"*) and tap **Generate Workout** to create editable blocks scaled to your FTP.
 - **Custom Block Editor:** Tap **Build Blocks** (or **Edit Blocks** on any workout) to add warmup, work, float/recovery, and cooldown blocks using **Minutes** and **Seconds** sliders.
 
-### C. Leagues
+### C. Run (Treadmill Pace & Incline Training)
+Built for FTMS treadmills such as the **Everlast XV9** via its ESP32 BLE bridge (speed `1.0–16.0 km/h`, incline **Level 0–12**).
+- **Connect:** Tap the Bluetooth icon on the **Run** tab and pick the treadmill — it uses the trainer slot. With no treadmill connected (or **Simulator Mode** on in *Run Settings*), every session runs in a safe on-screen simulator.
+- **FTPace & 6 Pace Zones:** Your *Functional Threshold Pace* anchors all workouts. Zones Z1 Recovery (`<77%`), Z2 Aerobic (`77–88%`), Z3 Tempo (`88–95%`), Z4 Threshold (`95–102%`), Z5 VO2 Max (`102–112%`), Z6 Speed (`>112%`) are shown as pace (`min:sec /km`) and belt speed (`km/h`).
+- **Set FTPace three ways:**
+  - **Ramp Test** (~15–20 min): 5 min warmup, then `+0.5 km/h` every minute from your baseline until you tap **STOP**. FTPace = 76% (adjustable) of your best completed minute.
+  - **20-Min Test** (~35 min): 10 min warmup, 20 min max sustainable effort (tap `±0.1 km/h`), 5 min cooldown. FTPace = 95% of your 20-min average.
+  - **Manual:** Type a threshold pace, or a recent 5K / 10K / Half / Marathon time to estimate it.
+- **Treadmill ERG Workouts:** 7 presets (*Easy Z2 Base*, *Tempo Cruise*, *3×8 min Threshold*, *5×3 min VO2 Max*, *Hill Repeats*, *Rolling Hills*, *Progressive Long Run*) plus a **Custom Builder** (time or distance blocks, zone/pace ramp, incline ramp). Tap ✏️ on a preset to copy and edit it.
+- **Safety first:** Before the belt moves you confirm a safety checklist, then a **3-second countdown** and a gentle **8-second soft start**. Every speed/incline change gets a **5-second warning** (banner + beeps + vibration). **Pause** stops the belt; **Resume** counts down and ramps back up.
+- **Console & safety key:** Pulling the safety key or pressing **STOP** on the console pauses the workout. Changing speed/incline on the console suspends auto-control (the clock keeps running) — tap **Resume Auto-Control** (or any in-app speed/incline button) to hand control back.
+- **Live controls:** Intensity bias `−10%…+10%` (2% steps), incline `−1/+1` and presets `L0/L3/L6/L9/L12`, **GAP Lock** (trims belt speed when you add incline so effort stays the same), **Outdoor L1** baseline, Skip / Restart block. Bluetooth gamepad / keyboard keys (D-pad, `+`/`−`) and BLE shifters nudge speed.
+- **After the run:** Summary with time in each zone (grade-adjusted), distance, elevation gain, average pace and GAP; test results can be saved to your profile. Runs are kept in **Run History** and can be uploaded to Strava as a *Virtual Run*.
+
+### D. Leagues
 - **Create or Join:** Start a private club league and share its 6-character **Join Code**, or join a community club from the **Available Leagues** directory.
 - **League Tables & Sheets Export:** Tap any league card to sort riders by **5K Time**, **Peak Watts**, or **Total Races**, or tap **Export CSV** to share directly into Google Sheets.
 
-### D. Group (Online 5-Rider Lobbies)
+### E. Group (Online 5-Rider Lobbies)
 - **Host or Join:** Create a live multiplayer race room (up to 5 human riders) and share the 6-character room code with friends.
 - **Voice Chat:** Talk hands-free during group races using built-in voice activity detection—tap the **🎙️ Mic** icon in the top-right HUD anytime to mute/unmute.
 

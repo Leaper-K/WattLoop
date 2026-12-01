@@ -31,7 +31,9 @@ object TcxWorkoutBuilder {
         durationMs: Long,
         totalDistanceMeters: Float,
         avgWatts: Int,
-        trackpoints: List<WorkoutTrackpoint>
+        trackpoints: List<WorkoutTrackpoint>,
+        sport: String = "Biking",
+        caloriesOverride: Int? = null
     ): String {
         val isoFormatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -39,7 +41,8 @@ object TcxWorkoutBuilder {
         val startIso = isoFormatter.format(Date(startTimeMillis))
         val totalSeconds = (durationMs / 1000.0).coerceAtLeast(1.0)
         // Approximate cycling calories: kJ ≈ kcal for human cycling (~24% mechanical efficiency)
-        val approxCalories = ((avgWatts.coerceAtLeast(0) * totalSeconds) / 1000.0).roundToInt().coerceAtLeast(1)
+        val approxCalories = caloriesOverride?.coerceAtLeast(1)
+            ?: ((avgWatts.coerceAtLeast(0) * totalSeconds) / 1000.0).roundToInt().coerceAtLeast(1)
         val safeName = escapeXml(workoutName.take(80))
 
         val points = if (trackpoints.isNotEmpty()) {
@@ -66,7 +69,7 @@ object TcxWorkoutBuilder {
                     """xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"""
             )
             appendLine("  <Activities>")
-            appendLine("""    <Activity Sport="Biking">""")
+            appendLine("""    <Activity Sport="$sport">""")
             appendLine("      <Id>$startIso</Id>")
             appendLine("""      <Lap StartTime="$startIso">""")
             appendLine("        <TotalTimeSeconds>${String.format(Locale.US, "%.1f", totalSeconds)}</TotalTimeSeconds>")

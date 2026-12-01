@@ -53,6 +53,10 @@ class BleTrainerManager(
     private val _shiftEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
     val shiftEvents: SharedFlow<Int> = _shiftEvents.asSharedFlow()
 
+    /** FTMS Fitness Machine Status events (safety key, console stop/start, target changes, control lost). */
+    private val _machineStatusEvents = MutableSharedFlow<FitnessMachineStatus>(extraBufferCapacity = 16)
+    val machineStatusEvents: SharedFlow<FitnessMachineStatus> = _machineStatusEvents.asSharedFlow()
+
     private var scanner: BluetoothLeScanner? = null
     private var scanTimeoutJob: Job? = null
     private var gatt: BluetoothGatt? = null
@@ -228,6 +232,10 @@ class BleTrainerManager(
                 (uuids.contains(ParcelUuid(FtmsUuids.BLE_HID_SERVICE)) &&
                     (lowerName.contains("click") || lowerName.contains("play") || lowerName.contains("shift") || lowerName.contains("zwift") || lowerName.contains("remote") || lowerName.contains("gamepad"))) ||
                 lowerName.contains("zwift click") || lowerName.contains("zwift play")
+            val isTreadmill = hasFtms && (
+                FtmsProtocol.isTreadmillServiceData(record?.getServiceData(ParcelUuid(FtmsUuids.FTMS_SERVICE))) ||
+                    lowerName.contains("treadmill") || lowerName.contains("xv9") || lowerName.contains("everlast")
+                )
 
             // Strictly show only cycling trainers/power/cadence sensors, HRMs, and BLE shifters
             if (!hasFtms && !hasCsc && !hasCps && !hasHrm && !hasShifter) return
@@ -247,6 +255,7 @@ class BleTrainerManager(
                 supportsCps = hasCps,
                 supportsHrm = hasHrm,
                 supportsShifter = hasShifter,
+                isTreadmill = isTreadmill,
                 device = device
             )
 
@@ -439,6 +448,7 @@ class BleTrainerManager(
                 connectedDeviceName = null,
                 connectedDeviceAddress = null,
                 supportsResistanceControl = false,
+                isTreadmill = false,
                 telemetry = it.telemetry.copy(
                     powerWatts = 0,
                     cadenceRpm = 0,
@@ -447,7 +457,14 @@ class BleTrainerManager(
                     lastPacketMillis = 0L,
                     lastSentGradePercent = 0f,
                     lastSentHexCommand = "--",
-                    controlGranted = false
+                    controlGranted = false,
+                    treadmillSpeedKmh = 0f,
+                    treadmillInclinePercent = 0f,
+                    treadmillDistanceMeters = 0,
+                    treadmillElevationGainMeters = 0f,
+                    lastTreadmillPacketMillis = 0L,
+                    lastSentTargetSpeedKmh = 0f,
+                    lastSentInclinePercent = 0f
                 ),
                 statusMessage = if (it.hrmConnectionState == BleConnectionState.CONNECTED) {
                     "HRM connected (${it.connectedHrmName})"
@@ -781,13 +798,17 @@ class BleTrainerManager(
                     awaitCpIndication = true
                 )
             )
-            opQueue.addLast(
-                GattOp.WriteCharacteristic(
-                    characteristic = cp,
-                    payload = FtmsProtocol.startOrResumePacket(),
-                    awaitCpIndication = true
+            // SAFETY: never auto-send Start/Resume (0x07) to a treadmill — that would start the belt.
+            // The Run mode starts the belt explicitly via startTreadmillBelt().
+            if (!_uiState.value.isTreadmill) {
+                opQueue.addLast(
+                    GattOp.WriteCharacteristic(
+                        characteristic = cp,
+                        payload = FtmsProtocol.startOrResumePacket(),
+                        awaitCpIndication = true
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -812,6 +833,7 @@ class BleTrainerManager(
     fun updateSimulatedIncline(gradePercent: Float, forceSend: Boolean = false) {
         val state = _uiState.value
         if (state.connectionState != BleConnectionState.CONNECTED) return
+        if (state.isTreadmill) return // bike simulation opcode is not meaningful for a treadmill
         val cp = controlPointChar ?: return
 
         val now = System.currentTimeMillis()
@@ -845,6 +867,7 @@ class BleTrainerManager(
     fun setTargetPowerWatts(targetWatts: Int) {
         val state = _uiState.value
         if (state.connectionState != BleConnectionState.CONNECTED) return
+        if (state.isTreadmill) return
         val cp = controlPointChar ?: return
 
         val clamped = targetWatts.coerceIn(0, 1500)
@@ -872,6 +895,7 @@ class BleTrainerManager(
     fun setTargetResistanceLevel(level: Float) {
         val state = _uiState.value
         if (state.connectionState != BleConnectionState.CONNECTED) return
+        if (state.isTreadmill) return
         val cp = controlPointChar ?: return
 
         val clamped = level.coerceIn(1f, 20f)
@@ -896,6 +920,74 @@ class BleTrainerManager(
                     lastSentHexCommand = FtmsProtocol.toHexString(packet)
                 )
             )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Treadmill control (FTMS 0x02 Target Speed, 0x03 Target Inclination, 0x07 Start, 0x08 Stop)
+    // ---------------------------------------------------------------------------------------
+
+    private fun treadmillControlPoint(): BluetoothGattCharacteristic? {
+        val state = _uiState.value
+        if (state.connectionState != BleConnectionState.CONNECTED || !state.isTreadmill) return null
+        return controlPointChar
+    }
+
+    /** Sets closed-loop belt speed (km/h). Caller is responsible for clamping to the machine range. */
+    fun setTreadmillTargetSpeed(speedKmh: Float) {
+        val cp = treadmillControlPoint() ?: return
+        val packet = FtmsProtocol.buildTargetSpeedPacket(speedKmh)
+        ensureControlQueued(cp)
+        removePendingCpOpcode(0x02.toByte())
+        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    lastSentTargetSpeedKmh = speedKmh,
+                    lastSentHexCommand = FtmsProtocol.toHexString(packet)
+                )
+            )
+        }
+    }
+
+    /** Sets target inclination in percent (FTMS 0.1 % units). */
+    fun setTreadmillTargetIncline(inclinePercent: Float) {
+        val cp = treadmillControlPoint() ?: return
+        val packet = FtmsProtocol.buildTargetInclinationPacket(inclinePercent)
+        ensureControlQueued(cp)
+        removePendingCpOpcode(0x03.toByte())
+        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    lastSentInclinePercent = inclinePercent,
+                    lastSentHexCommand = FtmsProtocol.toHexString(packet)
+                )
+            )
+        }
+    }
+
+    /** Explicitly starts / resumes the belt (FTMS 0x07). Only ever called from a user action. */
+    fun startTreadmillBelt() {
+        val cp = treadmillControlPoint() ?: return
+        ensureControlQueued(cp)
+        removePendingCpOpcode(0x07.toByte())
+        removePendingCpOpcode(0x08.toByte())
+        enqueueOp(GattOp.WriteCharacteristic(cp, FtmsProtocol.startOrResumePacket(), awaitCpIndication = true))
+    }
+
+    /** Stops (or pauses) the belt (FTMS 0x08). Drops any queued speed/incline changes first. */
+    fun stopTreadmillBelt(pause: Boolean) {
+        val cp = treadmillControlPoint() ?: return
+        removePendingCpOpcode(0x02.toByte())
+        removePendingCpOpcode(0x03.toByte())
+        removePendingCpOpcode(0x07.toByte())
+        removePendingCpOpcode(0x08.toByte())
+        ensureControlQueued(cp)
+        val packet = FtmsProtocol.stopOrPausePacket(pause)
+        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
+        _uiState.update {
+            it.copy(telemetry = it.telemetry.copy(lastSentHexCommand = FtmsProtocol.toHexString(packet)))
         }
     }
 
@@ -1056,6 +1148,9 @@ class BleTrainerManager(
             val indoorBikeChar = ftmsService?.getCharacteristic(FtmsUuids.INDOOR_BIKE_DATA)
             val cpChar = ftmsService?.getCharacteristic(FtmsUuids.FTMS_CONTROL_POINT)
             val ftmsStatusChar = ftmsService?.getCharacteristic(FtmsUuids.FTMS_STATUS)
+            val treadmillChar = ftmsService?.getCharacteristic(FtmsUuids.TREADMILL_DATA)
+            val isTreadmill = treadmillChar != null &&
+                indoorBikeChar == null
 
             val cscChar = activeGatt.getService(FtmsUuids.CSC_SERVICE)
                 ?.getCharacteristic(FtmsUuids.CSC_MEASUREMENT)
@@ -1071,7 +1166,10 @@ class BleTrainerManager(
                 awaitingCpIndication = false
                 opQueue.clear()
                 opInFlight = false
+                // Flag the machine type BEFORE queuing control so ensureControlQueued never auto-starts a belt
+                _uiState.update { it.copy(isTreadmill = isTreadmill) }
                 if (indoorBikeChar != null) enqueueOp(GattOp.EnableNotification(indoorBikeChar, false))
+                if (treadmillChar != null) enqueueOp(GattOp.EnableNotification(treadmillChar, false))
                 if (ftmsStatusChar != null) enqueueOp(GattOp.EnableNotification(ftmsStatusChar, false))
                 if (cscChar != null) enqueueOp(GattOp.EnableNotification(cscChar, false))
                 if (cpsChar != null) enqueueOp(GattOp.EnableNotification(cpsChar, false))
@@ -1079,17 +1177,21 @@ class BleTrainerManager(
                 if (cpChar != null) {
                     enqueueOp(GattOp.EnableNotification(cpChar, true))
                     enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.requestControlPacket(), awaitCpIndication = true))
-                    enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.startOrResumePacket(), awaitCpIndication = true))
+                    // SAFETY: treadmills only start when the runner explicitly presses Start in the Run mode
+                    if (!isTreadmill) {
+                        enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.startOrResumePacket(), awaitCpIndication = true))
+                    }
                 }
 
                 val hasResistance = cpChar != null
                 _uiState.update {
                     it.copy(
-                        supportsResistanceControl = hasResistance,
-                        statusMessage = if (hasResistance) {
-                            "FTMS Smart Trainer active (ERG & Incline Ready)"
-                        } else {
-                            "BLE Cycling Sensor active"
+                        supportsResistanceControl = hasResistance && !isTreadmill,
+                        statusMessage = when {
+                            isTreadmill && hasResistance -> "FTMS Treadmill active (Speed & Incline control ready)"
+                            isTreadmill -> "FTMS Treadmill connected (read-only)"
+                            hasResistance -> "FTMS Smart Trainer active (ERG & Incline Ready)"
+                            else -> "BLE Cycling Sensor active"
                         }
                     )
                 }
@@ -1175,6 +1277,40 @@ class BleTrainerManager(
                         )
                     )
                 }
+            }
+
+            FtmsUuids.TREADMILL_DATA -> {
+                val parsed = FtmsProtocol.parseTreadmillData(bytes) ?: return
+                _uiState.update { state ->
+                    val current = state.telemetry
+                    val useTreadmillHr = parsed.heartRateBpm != null &&
+                        (state.hrmConnectionState != BleConnectionState.CONNECTED ||
+                            now - current.lastHrmPacketMillis > 6_000L)
+                    state.copy(
+                        telemetry = current.copy(
+                            treadmillSpeedKmh = parsed.speedKmh ?: current.treadmillSpeedKmh,
+                            treadmillInclinePercent = parsed.inclinePercent ?: current.treadmillInclinePercent,
+                            treadmillDistanceMeters = parsed.totalDistanceMeters ?: current.treadmillDistanceMeters,
+                            treadmillElevationGainMeters = parsed.positiveElevationGainMeters
+                                ?: current.treadmillElevationGainMeters,
+                            trainerSpeedKmh = parsed.speedKmh ?: current.trainerSpeedKmh,
+                            heartRateBpm = if (useTreadmillHr) parsed.heartRateBpm!! else current.heartRateBpm,
+                            lastHrmPacketMillis = if (useTreadmillHr) now else current.lastHrmPacketMillis,
+                            lastTreadmillPacketMillis = now,
+                            lastPacketMillis = now
+                        )
+                    )
+                }
+            }
+
+            FtmsUuids.FTMS_STATUS -> {
+                val status = FtmsProtocol.parseFitnessMachineStatus(bytes) ?: return
+                if (status is FitnessMachineStatus.ControlPermissionLost) {
+                    _uiState.update {
+                        it.copy(telemetry = it.telemetry.copy(controlGranted = false, ergLocked = false))
+                    }
+                }
+                _machineStatusEvents.tryEmit(status)
             }
 
             FtmsUuids.CSC_MEASUREMENT -> {
@@ -1272,6 +1408,11 @@ class BleTrainerManager(
                                     it.copy(telemetry = it.telemetry.copy(controlGranted = true, ergLocked = true))
                                 }
                             }
+                            resp.requestOpcode in listOf(0x02, 0x03, 0x07, 0x08) && resp.isSuccess -> {
+                                _uiState.update {
+                                    it.copy(telemetry = it.telemetry.copy(controlGranted = true))
+                                }
+                            }
                             resp.requestOpcode == 0x04 && resp.isNotSupported -> {
                                 resistanceOpcodeUnsupported = true
                                 lastDesiredResistanceLevel?.let { lvl ->
@@ -1281,6 +1422,10 @@ class BleTrainerManager(
                             resp.isControlNotPermitted -> {
                                 _uiState.update {
                                     it.copy(telemetry = it.telemetry.copy(controlGranted = false, ergLocked = false))
+                                }
+                                if (_uiState.value.isTreadmill) {
+                                    // Console / another client owns the treadmill: let Run mode back off instead of fighting
+                                    _machineStatusEvents.tryEmit(FitnessMachineStatus.ControlPermissionLost)
                                 }
                                 // Re-acquire control and replay the active ERG or resistance target
                                 lastDesiredErgWatts?.let { w -> setTargetPowerWatts(w) }

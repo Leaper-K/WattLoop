@@ -126,7 +126,8 @@ class StravaManager(private val context: Context) {
     suspend fun uploadTcxWorkout(
         tcxXml: String,
         title: String,
-        description: String
+        description: String,
+        sportType: String = "VirtualRide"
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured) {
             return@withContext Result.failure(IllegalStateException("Strava API credentials are not configured."))
@@ -156,7 +157,7 @@ class StravaManager(private val context: Context) {
                 }
 
                 writeField("data_type", "tcx")
-                writeField("sport_type", "VirtualRide")
+                writeField("sport_type", sportType)
                 writeField("name", title.take(100))
                 writeField("description", description.take(500))
 

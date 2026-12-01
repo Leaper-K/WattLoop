@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsBike
+import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Groups
@@ -68,6 +69,8 @@ import com.example.ui.screens.LeaguesScreen
 import com.example.ui.screens.PaddockScreen
 import com.example.ui.screens.RaceScreen
 import com.example.ui.screens.RampTestScreen
+import com.example.ui.screens.RunHubScreen
+import com.example.ui.screens.RunSessionScreen
 import com.example.ui.screens.TrainingHubScreen
 import com.example.ui.screens.TrainingSessionScreen
 import com.example.ui.theme.WattLoopTheme
@@ -255,6 +258,13 @@ fun WattLoopApp(
     val aiBuilderMessage by viewModel.aiBuilderMessage.collectAsStateWithLifecycle()
     val pendingDraftWorkout by viewModel.pendingDraftWorkout.collectAsStateWithLifecycle()
     val incomingStravaCode by stravaOAuthCodeFlow.collectAsStateWithLifecycle()
+    val runnerProfile by viewModel.runController.profile.collectAsStateWithLifecycle()
+    val customRunWorkouts by viewModel.runController.customWorkouts.collectAsStateWithLifecycle()
+    val runHistory by viewModel.runController.history.collectAsStateWithLifecycle()
+    val runSession by viewModel.runController.session.collectAsStateWithLifecycle()
+    val runIsSimulating by viewModel.runController.isSimulating.collectAsStateWithLifecycle()
+    val runTestResultSaved by viewModel.runController.testResultSaved.collectAsStateWithLifecycle()
+    val isTreadmillConnected = bleState.connectionState == com.example.ble.BleConnectionState.CONNECTED && bleState.isTreadmill
 
     LaunchedEffect(incomingStravaCode) {
         val code = incomingStravaCode ?: return@LaunchedEffect
@@ -266,6 +276,8 @@ fun WattLoopApp(
         hardwareShiftEvents.collect { delta ->
             if (viewModel.currentScreen.value == AppScreen.RACE) {
                 viewModel.shiftVirtualGear(delta)
+            } else if (viewModel.currentScreen.value == AppScreen.RUN_SESSION) {
+                viewModel.runController.nudgeSpeed(delta * 0.1f)
             }
         }
     }
@@ -451,6 +463,29 @@ fun WattLoopApp(
                                         )
                                     }
 
+                                    PaddockTab.RUN -> {
+                                        RunHubScreen(
+                                            profile = runnerProfile,
+                                            customWorkouts = customRunWorkouts,
+                                            history = runHistory,
+                                            bleState = bleState,
+                                            isTreadmillConnected = isTreadmillConnected,
+                                            onOpenBleSheet = {
+                                                viewModel.refreshBleStatus()
+                                                showBleSheet = true
+                                            },
+                                            onUpdateProfile = viewModel.runController::updateProfile,
+                                            onSetFtPace = viewModel.runController::setFtPace,
+                                            onStartFreeRun = viewModel::startFreeRun,
+                                            onStartRampTest = viewModel::startRunRampTest,
+                                            onStartThresholdTest = viewModel::startRunThresholdTest,
+                                            onStartWorkout = viewModel::startRunWorkout,
+                                            onSaveCustomWorkout = viewModel.runController::saveCustomWorkout,
+                                            onDeleteCustomWorkout = viewModel.runController::deleteCustomWorkout,
+                                            onClearHistory = viewModel.runController::clearHistory
+                                        )
+                                    }
+
                                     PaddockTab.LEAGUES -> {
                                         LeaguesScreen(
                                             leaguesState = leaguesState,
@@ -576,6 +611,40 @@ fun WattLoopApp(
                     onExit = viewModel::exitTrainingSession
                 )
             }
+
+            AppScreen.RUN_SESSION -> {
+                RunSessionScreen(
+                    state = runSession,
+                    bleState = bleState,
+                    isSimulating = runIsSimulating,
+                    isTreadmillConnected = isTreadmillConnected,
+                    testResultSaved = runTestResultSaved,
+                    isStravaConnected = stravaState.isConnected,
+                    isStravaUploading = isStravaUploading,
+                    isStravaUploaded = stravaUploadedForRace,
+                    stravaUploadFeedback = stravaUploadFeedback,
+                    onTogglePause = viewModel.runController::togglePause,
+                    onResumeAutoControl = viewModel.runController::resumeAutoControl,
+                    onNudgeSpeed = viewModel.runController::nudgeSpeed,
+                    onAdjustBias = viewModel.runController::adjustBias,
+                    onSetIncline = viewModel.runController::setIncline,
+                    onNudgeIncline = viewModel.runController::nudgeIncline,
+                    onToggleGapLock = viewModel.runController::toggleGapLock,
+                    onToggleOutdoorBaseline = viewModel.runController::toggleOutdoorBaseline,
+                    onSkipBlock = viewModel.runController::skipBlock,
+                    onRestartBlock = viewModel.runController::restartBlock,
+                    onEndTestEffort = viewModel.runController::endTestEffort,
+                    onFinishNow = viewModel.runController::finishNow,
+                    onSaveTestResult = viewModel.runController::saveTestResult,
+                    onUploadToStrava = { viewModel.uploadRunToStrava(context) },
+                    onOpenBleSheet = {
+                        viewModel.refreshBleStatus()
+                        showBleSheet = true
+                    },
+                    onOpenMusicPlayer = { viewModel.openMusicPlayer(context) },
+                    onExit = viewModel::exitRunSession
+                )
+            }
         }
     }
 
@@ -630,6 +699,7 @@ private fun TabIcon(tab: PaddockTab) {
     val icon = when (tab) {
         PaddockTab.RACE -> Icons.Rounded.DirectionsBike
         PaddockTab.TRAIN -> Icons.Rounded.FitnessCenter
+        PaddockTab.RUN -> Icons.Rounded.DirectionsRun
         PaddockTab.LEAGUES -> Icons.Rounded.EmojiEvents
         PaddockTab.GROUP -> Icons.Rounded.Groups
     }
