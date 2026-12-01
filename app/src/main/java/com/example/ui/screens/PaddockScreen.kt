@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.ble.BleConnectionState
 import com.example.ble.BleUiState
@@ -477,7 +478,7 @@ private fun HeroBannerCard(
                         border = BorderStroke(1.5.dp, InkNavy)
                     ) {
                         Text(
-                            text = "CLOUD & LEAGUE v2.0",
+                            text = "CLOUD & LEAGUE v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkNavy,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
