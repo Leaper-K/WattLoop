@@ -865,7 +865,7 @@ class WattLoopViewModel(
                     "${"%.1f".format(snap.avgPlayerSpeedKmh)} km/h avg • +${snap.playerElevationGainMeters.roundToInt()}m climbed • " +
                     "${snap.avgPlayerCadence} RPM • ${"%.1f".format(snap.maxPlayerSpeedKmh)} km/h max$hrExtra"
             )
-            append("Recorded on WattLoop v2.0")
+            append("Recorded on WattLoop v2.1")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
@@ -1890,7 +1890,7 @@ class WattLoopViewModel(
             }
             appendLine()
             appendLine("📊 ${session.avgWatts}W avg • ${"%.1f".format(session.avgSpeedKmh)} km/h avg • ${session.avgCadenceRpm} RPM • ${"%.2f".format(session.distanceMeters / 1000f)} km$hrExtra")
-            append("Recorded on WattLoop v2.0")
+            append("Recorded on WattLoop v2.1")
         }
 
         val tcxXml = TcxWorkoutBuilder.buildTcxXml(
