@@ -18,7 +18,7 @@ data class AvailableAppUpdate(
  */
 object AppUpdateChecker {
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/Leaper-K/WattLoop/releases/latest"
+        "https://api.github.com/repos/Leaper-K/WattLoop-Releases/releases/latest"
 
     suspend fun checkForUpdate(currentVersion: String): AvailableAppUpdate? = withContext(Dispatchers.IO) {
         try {
