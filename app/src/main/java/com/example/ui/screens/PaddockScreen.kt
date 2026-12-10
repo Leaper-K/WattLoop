@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -366,6 +367,12 @@ fun PaddockScreen(
                         overallRecords = overallRecords,
                         onClearRecords = onClearRecords
                     )
+                }
+            }
+
+            item {
+                Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+                    SupportAndFeedbackCard()
                 }
             }
         }
@@ -913,9 +920,9 @@ private fun SteeringToggleCard(
                     )
                     Text(
                         text = when {
-                            !isSensorAvailable -> "Gyroscope/rotation sensor not available on this device."
+                            !isSensorAvailable -> "No gyroscope found — connect a BLE steering block in Bluetooth Sensors."
                             isSteeringEnabled -> "ON • Turn handlebars ±18° to steer, draft & hit lane boost pads."
-                            else -> "OFF • Mount phone on handlebars & tap to steer manually."
+                            else -> "OFF • Steer with handlebar mount or BLE steering block."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         fontSize = 12.sp,
@@ -1677,6 +1684,64 @@ private fun SavedRecordsCard(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupportAndFeedbackCard() {
+    val uriHandler = LocalUriHandler.current
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "SUPPORT & FEEDBACK",
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Enjoying WattLoop? Support development on Ko-fi or share a review/bug report on GitHub.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { uriHandler.openUri("https://ko-fi.com/leaperk") },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = InkNavy,
+                        contentColor = VoltLime
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Support on Ko-fi", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { uriHandler.openUri("https://github.com/Leaper-K/WattLoop/issues") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Send Feedback", fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }

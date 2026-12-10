@@ -121,3 +121,10 @@ WattLoop was iteratively designed and built through natural-language prompts, st
    .\gradlew.bat testDebugUnitTest assembleDebug
    ```
 3. The built APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+## Support & Feedback
+
+- **Support WattLoop:** If you enjoy riding or running with WattLoop, you can [buy me a coffee on Ko-fi](https://ko-fi.com/leaperk).
+- **Feedback & Bug Reports:** Share reviews, feature ideas, or bug reports on [GitHub Issues / Discussions](https://github.com/Leaper-K/WattLoop/issues).
