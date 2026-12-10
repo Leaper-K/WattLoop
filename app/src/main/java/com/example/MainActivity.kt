@@ -407,7 +407,8 @@ fun WattLoopApp(
                                             selectedRaceMode = selectedRaceMode,
                                             isHandicapEnabled = isHandicapEnabled,
                                             isSteeringEnabled = isSteeringEnabled,
-                                            isSteeringSensorAvailable = viewModel.isSteeringSensorAvailable,
+                                            isSteeringSensorAvailable = viewModel.isSteeringSensorAvailable ||
+                                                bleState.steeringConnectionState == com.example.ble.BleConnectionState.CONNECTED,
                                             stravaState = stravaState,
                                             pendingStravaCount = pendingStravaCount,
                                             availableUpdate = availableUpdate,
@@ -669,10 +670,14 @@ fun WattLoopApp(
             onSelectShifter = { dev ->
                 viewModel.connectShifter(dev)
             },
+            onSelectSteering = { dev ->
+                viewModel.connectSteering(dev)
+            },
             onDisconnectTrainer = viewModel::disconnectTrainer,
             onDisconnectHrm = viewModel::disconnectHrm,
             onDisconnectAuxSensor = viewModel::disconnectAuxSensor,
-            onDisconnectShifter = viewModel::disconnectShifter
+            onDisconnectShifter = viewModel::disconnectShifter,
+            onDisconnectSteering = viewModel::disconnectSteering
         )
     }
 

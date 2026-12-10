@@ -532,6 +532,12 @@ class WattLoopViewModel(
         bleManager.connectShifter(device)
     }
 
+    fun connectSteering(device: ScannedTrainerDevice) {
+        bleManager.connectSteering(device)
+        _isSteeringEnabled.value = true
+        _raceSnapshot.update { it.copy(isSteeringEnabled = true, playerSteerNormalized = 0f) }
+    }
+
     fun disconnectTrainer() {
         bleManager.disconnectTrainerOnly()
     }
@@ -546,6 +552,10 @@ class WattLoopViewModel(
 
     fun disconnectShifter() {
         bleManager.disconnectShifter()
+    }
+
+    fun disconnectSteering() {
+        bleManager.disconnectSteering()
     }
 
     fun shiftVirtualGear(delta: Int) {
@@ -760,7 +770,8 @@ class WattLoopViewModel(
     fun toggleSteering() {
         val next = !_isSteeringEnabled.value
         _isSteeringEnabled.value = next
-        if (next && _currentScreen.value == AppScreen.RACE) {
+        val bleSteeringConnected = bleState.value.steeringConnectionState == BleConnectionState.CONNECTED
+        if (next && _currentScreen.value == AppScreen.RACE && !bleSteeringConnected) {
             steeringManager.start()
         } else if (!next) {
             steeringManager.stop()
@@ -770,7 +781,8 @@ class WattLoopViewModel(
 
     fun recenterSteering() {
         steeringManager.recenter()
-        _statusMessage.value = "Handlebar steering centered!"
+        bleManager.recenterBleSteering()
+        _statusMessage.value = "Steering centered!"
     }
 
     fun takeRaceScreenshot(context: Context) {
@@ -921,7 +933,9 @@ class WattLoopViewModel(
             voiceManager.startVoiceChat()
         }
         soundtrackEngine.start()
-        if (_isSteeringEnabled.value) steeringManager.start()
+        if (_isSteeringEnabled.value && bleState.value.steeringConnectionState != BleConnectionState.CONNECTED) {
+            steeringManager.start()
+        }
         val circuit = _previewCircuit.value
         val mode = _selectedRaceMode.value
         val profile = riderProfile.value
@@ -953,7 +967,9 @@ class WattLoopViewModel(
             voiceManager.startVoiceChat()
         }
         soundtrackEngine.start()
-        if (_isSteeringEnabled.value) steeringManager.start()
+        if (_isSteeringEnabled.value && bleState.value.steeringConnectionState != BleConnectionState.CONNECTED) {
+            steeringManager.start()
+        }
         val lap = room.resolveLap()
         val biome = room.resolveBiome()
         val mode = room.resolveRaceMode()
@@ -1056,7 +1072,13 @@ class WattLoopViewModel(
                     0
                 }
 
-                val steerInput = if (_isSteeringEnabled.value) steeringManager.steeringNormalized.value else 0f
+                val steerInput = if (_isSteeringEnabled.value) {
+                    if (ble.steeringConnectionState == BleConnectionState.CONNECTED) {
+                        ble.telemetry.steeringNormalized
+                    } else {
+                        steeringManager.steeringNormalized.value
+                    }
+                } else 0f
                 val nextSnap = RaceEngine.step(
                     snapshot = snap,
                     dtSeconds = dt,

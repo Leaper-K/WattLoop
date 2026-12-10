@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.sensor.SteeringSensorManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,8 +64,15 @@ class BleTrainerManager(
     private var hrmGatt: BluetoothGatt? = null
     private var auxSensorGatt: BluetoothGatt? = null
     private var shifterGatt: BluetoothGatt? = null
+    private var steeringGatt: BluetoothGatt? = null
     private var lastShifterEventMs = 0L
     private var controlPointChar: BluetoothGattCharacteristic? = null
+    private val steeringOpQueue = ArrayDeque<GattOp>()
+    private var steeringOpInFlight = false
+    private var steeringControlChar: BluetoothGattCharacteristic? = null
+    private var steeringZeroAngleDeg = 0f
+    private var lastRawSteeringAngleDeg = 0f
+    private var sterzoChallengeTable: ByteArray? = null
 
     private sealed class GattOp {
         data class EnableNotification(
@@ -163,19 +171,14 @@ class BleTrainerManager(
             )
         }
 
-        val filters = listOf(
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.FTMS_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.CSC_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.CPS_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.HEART_RATE_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.ZWIFT_CLICK_SERVICE)).build(),
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(FtmsUuids.BLE_HID_SERVICE)).build()
-        )
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        scanner?.startScan(filters, settings, scanCallback)
+        // Scan unfiltered in the foreground and filter in scanCallback so 128-bit UUID devices
+        // (such as JetBlack Smart Turn / Sterzo steering blocks) are always discovered even when
+        // their service UUID is only in the scan response or omitted from legacy ADV packets.
+        scanner?.startScan(emptyList(), settings, scanCallback)
         scanTimeoutJob?.cancel()
         scanTimeoutJob = scope.launch(Dispatchers.Main) {
             delay(12_000L)
@@ -232,17 +235,25 @@ class BleTrainerManager(
                 (uuids.contains(ParcelUuid(FtmsUuids.BLE_HID_SERVICE)) &&
                     (lowerName.contains("click") || lowerName.contains("play") || lowerName.contains("shift") || lowerName.contains("zwift") || lowerName.contains("remote") || lowerName.contains("gamepad"))) ||
                 lowerName.contains("zwift click") || lowerName.contains("zwift play")
+            val hasSteering = isSteeringBlockCandidate(
+                hasSteeringUuid = uuids.contains(ParcelUuid(FtmsUuids.STEERING_SERVICE)),
+                devName = devName,
+                hasFtms = hasFtms,
+                hasCsc = hasCsc,
+                hasCps = hasCps
+            )
             val isTreadmill = hasFtms && (
                 FtmsProtocol.isTreadmillServiceData(record?.getServiceData(ParcelUuid(FtmsUuids.FTMS_SERVICE))) ||
                     lowerName.contains("treadmill") || lowerName.contains("xv9") || lowerName.contains("everlast")
                 )
 
-            // Strictly show only cycling trainers/power/cadence sensors, HRMs, and BLE shifters
-            if (!hasFtms && !hasCsc && !hasCps && !hasHrm && !hasShifter) return
+            // Strictly show only cycling/treadmill devices, HRMs, BLE shifters, and BLE steering blocks
+            if (!hasFtms && !hasCsc && !hasCps && !hasHrm && !hasShifter && !hasSteering) return
 
             val entry = ScannedTrainerDevice(
                 name = devName.ifBlank {
                     when {
+                        hasSteering -> "BLE Steering Block"
                         hasShifter -> "BLE Shifter"
                         hasHrm -> "BLE Heart Rate Monitor"
                         else -> "BLE Cycling Sensor"
@@ -255,6 +266,7 @@ class BleTrainerManager(
                 supportsCps = hasCps,
                 supportsHrm = hasHrm,
                 supportsShifter = hasShifter,
+                supportsSteering = hasSteering,
                 isTreadmill = isTreadmill,
                 device = device
             )
@@ -291,6 +303,12 @@ class BleTrainerManager(
     fun connect(scanned: ScannedTrainerDevice) {
         if (!hasBlePermissions()) return
         stopScan()
+
+        // If user taps a BLE steering block (JetBlack Smart Turn / Elite Sterzo), connect on Slot 5
+        if (scanned.supportsSteering && !scanned.supportsFtms && !scanned.supportsCsc && !scanned.supportsCps) {
+            connectSteering(scanned)
+            return
+        }
 
         // If user taps a BLE shifter (Zwift Click / Play / BLE remote), connect it on the dedicated Shifter GATT slot
         if (scanned.supportsShifter && !scanned.supportsFtms && !scanned.supportsCsc && !scanned.supportsCps) {
@@ -406,12 +424,50 @@ class BleTrainerManager(
         shifterGatt = device.connectGatt(context, false, shifterGattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
+    /**
+     * Connects a BLE Steering Block (JetBlack Smart Turn Block / Elite Sterzo Smart) on Slot 5.
+     */
+    @SuppressLint("MissingPermission")
+    fun connectSteering(scanned: ScannedTrainerDevice) {
+        if (!hasBlePermissions()) return
+        stopScan()
+        disconnectSteering()
+
+        val device: BluetoothDevice = scanned.device
+            ?: bluetoothAdapter?.getRemoteDevice(scanned.address)
+            ?: return
+
+        _uiState.update {
+            it.copy(
+                steeringConnectionState = BleConnectionState.CONNECTING,
+                connectedSteeringName = scanned.name,
+                connectedSteeringAddress = scanned.address,
+                statusMessage = "Connecting steering block ${scanned.name}..."
+            )
+        }
+
+        steeringGatt = device.connectGatt(context, false, steeringGattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    fun recenterBleSteering() {
+        steeringZeroAngleDeg = lastRawSteeringAngleDeg
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    steeringAngleDeg = 0f,
+                    steeringNormalized = 0f
+                )
+            )
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun disconnect() {
         disconnectTrainerOnly()
         disconnectHrm()
         disconnectAuxSensor()
         disconnectShifter()
+        disconnectSteering()
     }
 
     @SuppressLint("MissingPermission")
@@ -551,6 +607,39 @@ class BleTrainerManager(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    fun disconnectSteering() {
+        steeringOpQueue.clear()
+        steeringOpInFlight = false
+        steeringControlChar = null
+        steeringZeroAngleDeg = 0f
+        lastRawSteeringAngleDeg = 0f
+        steeringGatt?.let { active ->
+            if (hasBlePermissions()) {
+                try {
+                    active.disconnect()
+                    active.close()
+                } catch (e: Exception) {
+                    Log.w(tag, "disconnectSteering error: ${e.message}")
+                }
+            }
+        }
+        steeringGatt = null
+
+        _uiState.update {
+            it.copy(
+                steeringConnectionState = BleConnectionState.DISCONNECTED,
+                connectedSteeringName = null,
+                connectedSteeringAddress = null,
+                telemetry = it.telemetry.copy(
+                    steeringAngleDeg = 0f,
+                    steeringNormalized = 0f,
+                    lastSteeringPacketMillis = 0L
+                )
+            )
+        }
+    }
+
     private val shifterGattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
@@ -651,7 +740,176 @@ class BleTrainerManager(
         }
     }
 
+    private fun loadSterzoChallengeTable(): ByteArray? {
+        sterzoChallengeTable?.let { return it }
+        return runCatching {
+            context.assets.open("sterzo-challenge-codes.dat").use { it.readBytes() }
+        }.onSuccess {
+            sterzoChallengeTable = it
+        }.onFailure {
+            Log.w(tag, "Failed to load sterzo-challenge-codes.dat: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun enqueueSteeringOp(op: GattOp) {
+        steeringOpQueue.addLast(op)
+        if (!steeringOpInFlight) processNextSteeringOp()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun processNextSteeringOp() {
+        if (steeringOpInFlight) return
+        val activeGatt = steeringGatt ?: run {
+            steeringOpQueue.clear()
+            steeringOpInFlight = false
+            return
+        }
+        if (steeringOpQueue.isEmpty() || !hasBlePermissions()) {
+            steeringOpInFlight = false
+            return
+        }
+        val next = steeringOpQueue.removeFirst()
+        steeringOpInFlight = true
+        when (next) {
+            is GattOp.EnableNotification -> {
+                activeGatt.setCharacteristicNotification(next.characteristic, true)
+                val ccc = next.characteristic.getDescriptor(FtmsUuids.CCC_DESCRIPTOR)
+                val value = if (next.indicate) {
+                    BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                } else {
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                }
+                if (ccc == null || !writeDescriptorCompat(activeGatt, ccc, value)) {
+                    steeringOpInFlight = false
+                    processNextSteeringOp()
+                }
+            }
+            is GattOp.WriteCharacteristic -> {
+                if (!writeCharacteristicCompat(activeGatt, next.characteristic, next.payload)) {
+                    steeringOpInFlight = false
+                    processNextSteeringOp()
+                }
+            }
+        }
+    }
+
+    private val steeringGattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                _uiState.update {
+                    it.copy(
+                        steeringConnectionState = BleConnectionState.CONNECTED,
+                        statusMessage = "Steering block connected (${it.connectedSteeringName ?: "Steering"})"
+                    )
+                }
+                if (hasBlePermissions()) g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                scope.launch(Dispatchers.Main) {
+                    disconnectSteering()
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) return
+            val steerSvc = g.getService(FtmsUuids.STEERING_SERVICE)
+            if (steerSvc == null) {
+                Log.w(tag, "Steering service 347b0001 not found on ${g.device.address}; services=${g.services.map { it.uuid }}")
+                return
+            }
+            val angleChar = steerSvc.getCharacteristic(FtmsUuids.STEERING_ANGLE_CHAR)
+            val cpChar = steerSvc.getCharacteristic(FtmsUuids.STEERING_CONTROL_POINT_CHAR)
+            val challengeChar = steerSvc.getCharacteristic(FtmsUuids.STEERING_CHALLENGE_CHAR)
+            steeringControlChar = cpChar
+
+            scope.launch(Dispatchers.Main) {
+                steeringOpQueue.clear()
+                steeringOpInFlight = false
+                if (challengeChar != null) enqueueSteeringOp(GattOp.EnableNotification(challengeChar, indicate = true))
+                if (angleChar != null) enqueueSteeringOp(GattOp.EnableNotification(angleChar, indicate = false))
+                if (cpChar != null && challengeChar != null) {
+                    enqueueSteeringOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.steeringChallengeRequestPacket()))
+                }
+            }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            scope.launch(Dispatchers.Main) {
+                steeringOpInFlight = false
+                processNextSteeringOp()
+            }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            scope.launch(Dispatchers.Main) {
+                steeringOpInFlight = false
+                processNextSteeringOp()
+            }
+        }
+
+        @Deprecated("Deprecated in API 33")
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            val data = characteristic.value ?: return
+            handleSteeringBytes(characteristic.uuid, data)
+        }
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            handleSteeringBytes(characteristic.uuid, value)
+        }
+    }
+
+    internal fun handleSteeringBytes(uuid: java.util.UUID, bytes: ByteArray) {
+        when (uuid) {
+            FtmsUuids.STEERING_CHALLENGE_CHAR -> {
+                val challengeCode = FtmsProtocol.parseSteeringChallengeCode(bytes) ?: return
+                val table = loadSterzoChallengeTable() ?: return
+                val resp = FtmsProtocol.buildSteeringChallengeResponsePacket(challengeCode, table) ?: return
+                val cp = steeringControlChar ?: return
+                scope.launch(Dispatchers.Main) {
+                    enqueueSteeringOp(GattOp.WriteCharacteristic(cp, resp))
+                    enqueueSteeringOp(GattOp.WriteCharacteristic(cp, FtmsProtocol.steeringActivatePacket()))
+                }
+            }
+            FtmsUuids.STEERING_ANGLE_CHAR -> {
+                val rawDeg = FtmsProtocol.parseSteeringAngleDegrees(bytes) ?: return
+                lastRawSteeringAngleDeg = rawDeg
+                val deltaDeg = rawDeg - steeringZeroAngleDeg
+                val normalized = SteeringSensorManager.computeNormalizedSteer(deltaDeg)
+                val now = System.currentTimeMillis()
+                _uiState.update { state ->
+                    state.copy(
+                        telemetry = state.telemetry.copy(
+                            steeringAngleDeg = deltaDeg,
+                            steeringNormalized = normalized,
+                            lastSteeringPacketMillis = now
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     companion object {
+        fun isSteeringBlockCandidate(
+            hasSteeringUuid: Boolean,
+            devName: String,
+            hasFtms: Boolean,
+            hasCsc: Boolean,
+            hasCps: Boolean
+        ): Boolean {
+            if (hasSteeringUuid) return true
+            val lower = devName.lowercase()
+            if (lower.contains("sterzo") || lower.contains("smart turn") || lower.contains("turn block") || lower.contains("steer")) {
+                return true
+            }
+            return lower.contains("jetblack") && !hasFtms && !hasCsc && !hasCps
+        }
         /**
          * Decodes Zwift Click (opcode 0x37 protobuf button state: field 1 = plus, field 2 = minus)
          * and generic 1-2 byte BLE HID shifter packets into +1 (shift up), -1 (shift down), or 0.

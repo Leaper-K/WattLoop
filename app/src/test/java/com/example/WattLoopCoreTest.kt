@@ -796,4 +796,35 @@ class WattLoopCoreTest {
         tState = com.example.training.TrainingEngine.adjustManualResistance(tState, 2f)
         assertEquals(8.0f, tState.manualResistanceLevel, 0.01f)
     }
+
+    @Test
+    fun bleSteeringBlock_parsesAngles_challengeResponse_andScanCandidates() {
+        // 1. Float32 little-endian steering angle parsing (+18.5° and -12.25°)
+        fun floatLe(v: Float): ByteArray {
+            val bits = v.toRawBits()
+            return byteArrayOf(
+                (bits and 0xFF).toByte(),
+                ((bits ushr 8) and 0xFF).toByte(),
+                ((bits ushr 16) and 0xFF).toByte(),
+                ((bits ushr 24) and 0xFF).toByte()
+            )
+        }
+        assertEquals(18.5f, FtmsProtocol.parseSteeringAngleDegrees(floatLe(18.5f))!!, 0.001f)
+        assertEquals(-12.25f, FtmsProtocol.parseSteeringAngleDegrees(floatLe(-12.25f))!!, 0.001f)
+        assertEquals(null, FtmsProtocol.parseSteeringAngleDegrees(floatLe(120f))) // out of range
+        assertEquals(null, FtmsProtocol.parseSteeringAngleDegrees(byteArrayOf(0x01, 0x02)))
+
+        // 2. Sterzo challenge parsing & response lookup
+        val challenge = FtmsProtocol.parseSteeringChallengeCode(byteArrayOf(0x03, 0x10, 0x00, 0x02))
+        assertEquals(2, challenge)
+        val fakeTable = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0xAA.toByte(), 0xBB.toByte())
+        val resp = FtmsProtocol.buildSteeringChallengeResponsePacket(challenge!!, fakeTable)!!
+        assertEquals(listOf(0x03.toByte(), 0x11.toByte(), 0xAA.toByte(), 0xBB.toByte()), resp.toList())
+
+        // 3. Scan candidate detection matches JetBlack Smart Turn Block & Sterzo without misclassifying FTMS trainers
+        assertTrue(com.example.ble.BleTrainerManager.isSteeringBlockCandidate(true, "", false, false, false))
+        assertTrue(com.example.ble.BleTrainerManager.isSteeringBlockCandidate(false, "JetBlack Smart Turn", false, false, false))
+        assertTrue(com.example.ble.BleTrainerManager.isSteeringBlockCandidate(false, "STERZO", false, false, false))
+        assertTrue(!com.example.ble.BleTrainerManager.isSteeringBlockCandidate(false, "JetBlack Victory", hasFtms = true, hasCsc = false, hasCps = false))
+    }
 }

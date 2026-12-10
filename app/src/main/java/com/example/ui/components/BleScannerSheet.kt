@@ -67,15 +67,18 @@ fun BleScannerSheet(
     onSelectHrm: (ScannedTrainerDevice) -> Unit,
     onSelectAuxSensor: (ScannedTrainerDevice) -> Unit = {},
     onSelectShifter: (ScannedTrainerDevice) -> Unit = {},
+    onSelectSteering: (ScannedTrainerDevice) -> Unit = {},
     onDisconnectTrainer: () -> Unit,
     onDisconnectHrm: () -> Unit,
     onDisconnectAuxSensor: () -> Unit = {},
-    onDisconnectShifter: () -> Unit = {}
+    onDisconnectShifter: () -> Unit = {},
+    onDisconnectSteering: () -> Unit = {}
 ) {
     val trainerConnected = bleState.connectionState == BleConnectionState.CONNECTED
     val hrmConnected = bleState.hrmConnectionState == BleConnectionState.CONNECTED
     val auxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
     val shifterConnected = bleState.shifterConnectionState == BleConnectionState.CONNECTED
+    val steeringConnected = bleState.steeringConnectionState == BleConnectionState.CONNECTED
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -101,7 +104,7 @@ fun BleScannerSheet(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = when {
-                                trainerConnected || hrmConnected || auxConnected || shifterConnected -> Icons.Rounded.BluetoothConnected
+                                trainerConnected || hrmConnected || auxConnected || shifterConnected || steeringConnected -> Icons.Rounded.BluetoothConnected
                                 bleState.isScanning -> Icons.Rounded.BluetoothSearching
                                 else -> Icons.Rounded.Bluetooth
                             },
@@ -112,7 +115,7 @@ fun BleScannerSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Bluetooth Sensors (4 Slots)",
+                        text = "Bluetooth Sensors (5 Slots)",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
@@ -325,6 +328,53 @@ fun BleScannerSheet(
                 }
             }
 
+            if (steeringConnected) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE6FAFF)),
+                    border = BorderStroke(1.5.dp, Color(0xFF0891B2)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Connected BLE Steering Block",
+                                tint = Color(0xFF0891B2)
+                            )
+                            Column {
+                                Text(
+                                    text = bleState.connectedSteeringName ?: "BLE Steering Block",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = InkNavy
+                                )
+                                Text(
+                                    text = "Angle %+.1f° • Steering Active (Slot 5)".format(bleState.telemetry.steeringAngleDeg),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF0891B2)
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onDisconnectSteering,
+                            modifier = Modifier.testTag("ble_disconnect_steering_button")
+                        ) {
+                            Text("Disconnect")
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -388,11 +438,13 @@ fun BleScannerSheet(
                 ) {
                     items(bleState.discoveredDevices, key = { it.address }) { dev ->
                         val isHrmOnly = dev.supportsHrm && !dev.supportsFtms && !dev.supportsCsc && !dev.supportsCps
+                        val isSteeringOnly = dev.supportsSteering && !dev.supportsFtms && !dev.supportsCsc && !dev.supportsCps
                         val isShifterOnly = dev.supportsShifter && !dev.supportsFtms && !dev.supportsCsc && !dev.supportsCps
                         val isAuxOnly = (dev.supportsCps || dev.supportsCsc) && !dev.supportsFtms
                         Card(
                             onClick = {
                                 when {
+                                    isSteeringOnly -> onSelectSteering(dev)
                                     isShifterOnly -> onSelectShifter(dev)
                                     isHrmOnly -> onSelectHrm(dev)
                                     trainerConnected && isAuxOnly -> onSelectAuxSensor(dev)
@@ -424,6 +476,7 @@ fun BleScannerSheet(
                                         if (dev.supportsCps) ServiceBadge("POWER", Color(0xFFFF8C24), InkNavy)
                                         if (dev.supportsHrm) ServiceBadge("HRM", CoralClimb, Color.White)
                                         if (dev.supportsShifter) ServiceBadge("SHIFTER", Color(0xFF7C3AED), Color.White)
+                                        if (dev.supportsSteering) ServiceBadge("STEERING", Color(0xFF0891B2), Color.White)
                                     }
                                 }
                                 Row(

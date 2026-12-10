@@ -148,7 +148,9 @@ fun RaceScreen(
     val isBleConnected = bleState.connectionState == BleConnectionState.CONNECTED
     val isAuxConnected = bleState.auxConnectionState == BleConnectionState.CONNECTED
     val isPowerSensorConnected = isBleConnected || isAuxConnected
-    val isAnySensorConnected = isPowerSensorConnected || bleState.hrmConnectionState == BleConnectionState.CONNECTED
+    val isAnySensorConnected = isPowerSensorConnected ||
+        bleState.hrmConnectionState == BleConnectionState.CONNECTED ||
+        bleState.steeringConnectionState == BleConnectionState.CONNECTED
     var showRaceSettings by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {

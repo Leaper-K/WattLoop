@@ -26,6 +26,12 @@ object FtmsUuids {
     val BLE_HID_SERVICE: UUID = UUID.fromString("00001812-0000-1000-8000-00805f9b34fb")
     val BLE_HID_REPORT_CHAR: UUID = UUID.fromString("00002A4D-0000-1000-8000-00805f9b34fb")
 
+    // BLE Steering Block (Elite Sterzo Smart / JetBlack Smart Turn Block compatible)
+    val STEERING_SERVICE: UUID = UUID.fromString("347b0001-7635-408b-8918-8ff3949ce592")
+    val STEERING_ANGLE_CHAR: UUID = UUID.fromString("347b0030-7635-408b-8918-8ff3949ce592")
+    val STEERING_CONTROL_POINT_CHAR: UUID = UUID.fromString("347b0031-7635-408b-8918-8ff3949ce592")
+    val STEERING_CHALLENGE_CHAR: UUID = UUID.fromString("347b0032-7635-408b-8918-8ff3949ce592")
+
     val CCC_DESCRIPTOR: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 }
 
@@ -381,6 +387,38 @@ object FtmsProtocol {
 
     fun toHexString(bytes: ByteArray): String =
         bytes.joinToString(" ") { "%02X".format(it) }
+
+    // ---------------------------------------------------------------------------------------
+    // Steering Block (Sterzo / JetBlack Smart Turn Block 347b0001)
+    // ---------------------------------------------------------------------------------------
+
+    fun steeringChallengeRequestPacket(): ByteArray = byteArrayOf(0x03, 0x10)
+
+    fun steeringActivatePacket(): ByteArray = byteArrayOf(0x02, 0x02)
+
+    fun parseSteeringChallengeCode(bytes: ByteArray): Int? {
+        if (bytes.size < 4) return null
+        return ((bytes[2].toInt() and 0xFF) shl 8) or (bytes[3].toInt() and 0xFF)
+    }
+
+    fun buildSteeringChallengeResponsePacket(challengeCode: Int, challengeTable: ByteArray): ByteArray? {
+        val offset = (challengeCode and 0xFFFF) * 2
+        if (offset + 1 >= challengeTable.size) return null
+        return byteArrayOf(
+            0x03,
+            0x11,
+            challengeTable[offset],
+            challengeTable[offset + 1]
+        )
+    }
+
+    /** Parses a 4-byte little-endian IEEE 754 float32 steering angle in degrees. */
+    fun parseSteeringAngleDegrees(bytes: ByteArray): Float? {
+        if (bytes.size < 4) return null
+        val bits = uInt32(bytes, 0).toInt()
+        val angle = Float.fromBits(bits)
+        return if (angle.isFinite() && angle in -90f..90f) angle else null
+    }
 
     private fun uInt16(bytes: ByteArray, offset: Int): Int {
         return (bytes[offset].toInt() and 0xFF) or
