@@ -695,6 +695,7 @@ private fun RiderAndTrainingCard(
                     ),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, Color(0xFF64748B)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -703,10 +704,10 @@ private fun RiderAndTrainingCard(
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Edit Face", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Edit Face", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
 
                 Button(
@@ -716,6 +717,7 @@ private fun RiderAndTrainingCard(
                         contentColor = VoltLime
                     ),
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
                         .weight(1.15f)
                         .height(48.dp)
@@ -724,10 +726,10 @@ private fun RiderAndTrainingCard(
                     Icon(
                         imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("FTP Ramp Test", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(5.dp))
+                    Text("FTP Ramp Test", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -1726,22 +1728,24 @@ private fun SupportAndFeedbackCard() {
                         contentColor = VoltLime
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f).height(42.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Support on Ko-fi", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Support on Ko-fi", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
                     onClick = { uriHandler.openUri("https://github.com/Leaper-K/WattLoop/issues") },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f).height(42.dp)
                 ) {
-                    Text("Send Feedback", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text("Send Feedback", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
         }

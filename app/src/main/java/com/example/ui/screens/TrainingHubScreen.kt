@@ -191,14 +191,15 @@ fun TrainingHubScreen(
                                     contentColor = InkNavy
                                 ),
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(46.dp)
                                     .testTag("new_custom_workout_button")
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Build Blocks", fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Build Blocks", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                             }
                             Button(
                                 onClick = onStartRampTest,
@@ -207,14 +208,15 @@ fun TrainingHubScreen(
                                     contentColor = Color.White
                                 ),
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(46.dp)
                                     .testTag("training_ramp_test_button")
                             ) {
-                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("FTP Ramp Test", fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("FTP Ramp Test", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -222,6 +224,7 @@ fun TrainingHubScreen(
                             onClick = onOpenMusicPlayer,
                             border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(42.dp)
@@ -229,7 +232,7 @@ fun TrainingHubScreen(
                         ) {
                             Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = SkyCyan, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Open Music App / Cycling Playlist", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Open Music App / Cycling Playlist", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -505,11 +508,12 @@ private fun WorkoutCard(
                 OutlinedButton(
                     onClick = onEdit,
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.height(42.dp)
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Edit Blocks", fontSize = 12.sp)
+                    Text("Edit Blocks", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = onStart,
@@ -518,6 +522,7 @@ private fun WorkoutCard(
                         contentColor = InkNavy
                     ),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(42.dp)
@@ -526,7 +531,7 @@ private fun WorkoutCard(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     val peakW = (workout.blocks.maxOf { maxOf(it.startPercentFtp, it.endPercentFtp) } * ftpWatts / 100f).roundToInt()
-                    Text("Ride ERG (Peak ${peakW}W)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Ride ERG (Peak ${peakW}W)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -760,24 +765,27 @@ private fun WorkoutBlockEditorDialog(
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.height(44.dp)
                     ) {
-                        Text("Cancel")
+                        Text("Cancel", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = { onSaveOnly(builtWorkout) },
                         enabled = blocks.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.height(44.dp)
                     ) {
-                        Text("Save")
+                        Text("Save", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = { onSaveAndRide(builtWorkout) },
                         enabled = blocks.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = InkNavy),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.weight(1f).height(44.dp)
                     ) {
-                        Text("Ride Now", fontWeight = FontWeight.Bold)
+                        Text("Ride Now", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }

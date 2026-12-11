@@ -491,9 +491,10 @@ private fun ControlsCard(
                     onClick = onTogglePause,
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue, contentColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     modifier = Modifier.weight(1.3f).height(50.dp).testTag("run_pause_button")
                 ) {
-                    Icon(if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
                         when {
@@ -501,7 +502,10 @@ private fun ControlsCard(
                             state.isPaused -> "Resume"
                             else -> "Pause"
                         },
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
                 if (!state.isOpenEnded) {
@@ -526,7 +530,7 @@ private fun ControlsCard(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(4.dp),
                     modifier = Modifier.weight(1.2f).height(50.dp).testTag("run_finish_button")
-                ) { Text("End & Save", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                ) { Text("End & Save", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false) }
             }
         }
     }

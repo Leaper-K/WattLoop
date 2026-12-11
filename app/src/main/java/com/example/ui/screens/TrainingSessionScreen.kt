@@ -106,10 +106,10 @@ fun TrainingSessionScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Top Header
             Row(
@@ -168,21 +168,21 @@ fun TrainingSessionScreen(
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxWidth()
-                    .height(92.dp)
+                    .height(68.dp)
             )
 
             // Current Block & Target Power Hero Card
             Surface(
                 color = InkNavy,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(2.dp, zoneColor),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -221,7 +221,7 @@ fun TrainingSessionScreen(
                         text = TrainingZones.formatDuration(state.blockRemainingSeconds),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 44.sp,
+                        fontSize = 38.sp,
                         color = zoneColor,
                         modifier = Modifier.testTag("training_block_countdown")
                     )
@@ -229,10 +229,12 @@ fun TrainingSessionScreen(
                     // Target vs Live Power Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
                                 text = if (state.isErgEnabled) {
                                     "ERG TARGET (${state.ergBiasPercent}%)"
@@ -247,7 +249,7 @@ fun TrainingSessionScreen(
                                 text = "${state.targetWatts} W",
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 30.sp,
+                                fontSize = 28.sp,
                                 color = VoltLime
                             )
                             if (bleState.connectionState == BleConnectionState.CONNECTED) {
@@ -264,7 +266,10 @@ fun TrainingSessionScreen(
                                 )
                             }
                         }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
                                 text = "ACTUAL POWER",
                                 fontSize = 10.sp,
@@ -275,7 +280,7 @@ fun TrainingSessionScreen(
                                 text = "${state.liveWatts} W",
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 30.sp,
+                                fontSize = 28.sp,
                                 color = Color.White
                             )
                         }
@@ -283,18 +288,37 @@ fun TrainingSessionScreen(
 
                     // Cadence, Avg Speed, HR, Distance Row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         val cadHint = state.currentBlock?.targetCadenceRpm?.let { "/$it" }.orEmpty()
-                        TrainingStatPill("CADENCE", "${state.liveCadenceRpm}$cadHint RPM", SkyCyan)
-                        TrainingStatPill("AVG SPD", "%.1f km/h".format(state.avgSpeedKmh), VoltLime)
+                        TrainingStatPill(
+                            label = "CADENCE",
+                            value = "${state.liveCadenceRpm}$cadHint",
+                            unit = "RPM",
+                            accent = SkyCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TrainingStatPill(
+                            label = "AVG SPD",
+                            value = "%.1f".format(state.avgSpeedKmh),
+                            unit = "km/h",
+                            accent = VoltLime,
+                            modifier = Modifier.weight(1f)
+                        )
                         TrainingStatPill(
                             label = "HR",
-                            value = if (state.liveHrBpm > 0) "${state.liveHrBpm} BPM" else "-- BPM",
-                            accent = CoralClimb
+                            value = if (state.liveHrBpm > 0) "${state.liveHrBpm}" else "--",
+                            unit = "BPM",
+                            accent = CoralClimb,
+                            modifier = Modifier.weight(1f)
                         )
-                        TrainingStatPill("DIST", "%.2f km".format(state.distanceMeters / 1000f), MintSprint)
+                        TrainingStatPill(
+                            label = "DIST",
+                            value = "%.2f".format(state.distanceMeters / 1000f),
+                            unit = "km",
+                            accent = MintSprint,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     state.nextBlock?.let { next ->
@@ -309,7 +333,7 @@ fun TrainingSessionScreen(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,
                                 color = Color(0xFFCBD5E1),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -327,8 +351,8 @@ fun TrainingSessionScreen(
                         .fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -340,13 +364,15 @@ fun TrainingSessionScreen(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569), contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(44.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
                             ) {
                                 Text(
                                     text = if (state.isErgEnabled) "-5% Bias" else "− Resist",
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             Button(
@@ -356,13 +382,15 @@ fun TrainingSessionScreen(
                                     contentColor = if (state.isErgEnabled) InkNavy else Color.White
                                 ),
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1.2f).height(44.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1.2f).height(42.dp)
                             ) {
                                 Text(
                                     text = if (state.isErgEnabled) "ERG: ON" else "ERG: OFF (L${state.manualResistanceLevel.roundToInt()})",
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             Button(
@@ -371,13 +399,15 @@ fun TrainingSessionScreen(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569), contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(44.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
                             ) {
                                 Text(
                                     text = if (state.isErgEnabled) "+5% Bias" else "+ Resist",
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -390,33 +420,54 @@ fun TrainingSessionScreen(
                                 onClick = onTogglePause,
                                 colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue, contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(46.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
                             ) {
                                 Icon(
                                     imageVector = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (state.isPaused) "Resume" else "Pause", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (state.isPaused) "Resume" else "Pause",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                             Button(
                                 onClick = onSkipBlock,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569), contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(46.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
                             ) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Skip Block", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Skip",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                             Button(
                                 onClick = onFinishEarly,
                                 colors = ButtonDefaults.buttonColors(containerColor = CoralClimb, contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(46.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
                             ) {
-                                Text("End & Save", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(
+                                    text = "End & Save",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -536,20 +587,42 @@ fun TrainingSessionScreen(
 }
 
 @Composable
-private fun TrainingStatPill(label: String, value: String, accent: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun TrainingStatPill(
+    label: String,
+    value: String,
+    accent: Color,
+    unit: String = "",
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.padding(horizontal = 2.dp)
+    ) {
         Text(
             text = label,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF94A3B8)
+            color = Color(0xFF94A3B8),
+            maxLines = 1
         )
         Text(
             text = value,
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 15.sp,
-            color = accent
+            color = accent,
+            maxLines = 1,
+            softWrap = false
         )
+        if (unit.isNotEmpty()) {
+            Text(
+                text = unit,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF94A3B8),
+                maxLines = 1
+            )
+        }
     }
 }
