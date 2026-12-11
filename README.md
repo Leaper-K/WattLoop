@@ -101,6 +101,7 @@ WattLoop was iteratively designed and built through natural-language prompts, st
 
 ## Documentation
 - **[Basic User Guide (`USER_GUIDE.md`)](USER_GUIDE.md)** — Setup, sensors, controls, modes, ERG workouts, music/playlists, and Strava sync.
+- **[Style Guide (`STYLE_GUIDE.md`)](STYLE_GUIDE.md)** — Color palette, typography, card/button standards, layout rules, and world/tone guidelines.
 - **[Next Update Backlog (`NEXT_IMPROVEMENTS.md`)](NEXT_IMPROVEMENTS.md)** — Queued UI & gameplay polish items.
 
 ---
