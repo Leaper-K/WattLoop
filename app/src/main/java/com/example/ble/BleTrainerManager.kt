@@ -1803,11 +1803,11 @@ class BleTrainerManager(
                 Log.d(tag, "ThinkRider 0xFD09 [$hex] -> gear=$gearVal")
                 if (gearVal != null) {
                     _absoluteGearEvents.tryEmit(gearVal)
-                    val label = if (gearVal > 0) "+$gearVal" else "$gearVal"
+                    val displayGear = (gearVal + 15).coerceIn(0, 25)
                     _uiState.update { state ->
                         state.copy(
                             telemetry = state.telemetry.copy(
-                                trainerDiagHex = "XXPro Gear $label"
+                                trainerDiagHex = "XXPro Gear $displayGear"
                             )
                         )
                     }

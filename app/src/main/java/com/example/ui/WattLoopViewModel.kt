@@ -425,11 +425,11 @@ class WattLoopViewModel(
         viewModelScope.launch {
             bleManager.absoluteGearEvents.collect { gearVal ->
                 if (_currentScreen.value == AppScreen.RACE && !bleManager.uiState.value.isTreadmill) {
-                    val norm = ((gearVal + 15f) / 25f).coerceIn(0f, 1f)
+                    val displayGear = (gearVal + 15).coerceIn(0, 25)
+                    val norm = displayGear / 25f
                     val idx = (norm * VirtualDrivetrain.GEARS.lastIndex).toInt()
                         .coerceIn(0, VirtualDrivetrain.GEARS.lastIndex)
-                    val label = if (gearVal > 0) "+$gearVal" else "$gearVal"
-                    _raceSnapshot.update { it.copy(virtualGearIndex = idx, trainerGearLabel = label) }
+                    _raceSnapshot.update { it.copy(virtualGearIndex = idx, trainerGearLabel = "$displayGear") }
                 }
             }
         }
