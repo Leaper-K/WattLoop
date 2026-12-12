@@ -116,7 +116,8 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_PLUS,
                 KeyEvent.KEYCODE_EQUALS,
                 KeyEvent.KEYCODE_NUMPAD_ADD,
-                KeyEvent.KEYCODE_W -> +1
+                KeyEvent.KEYCODE_W,
+                KeyEvent.KEYCODE_K -> +1
 
                 KeyEvent.KEYCODE_BUTTON_L1,
                 KeyEvent.KEYCODE_BUTTON_L2,
@@ -124,7 +125,8 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_MINUS,
                 KeyEvent.KEYCODE_NUMPAD_SUBTRACT,
-                KeyEvent.KEYCODE_S -> -1
+                KeyEvent.KEYCODE_S,
+                KeyEvent.KEYCODE_I -> -1
 
                 else -> 0
             }
