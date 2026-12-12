@@ -35,6 +35,7 @@ data class TrainerTelemetry(
     val lastSentTargetWatts: Int = 0,
     val lastSentResistanceLevel: Float = 0f,
     val lastSentHexCommand: String = "--",
+    val trainerDiagHex: String = "--",
     val controlGranted: Boolean = false,
     val ergLocked: Boolean = false,
     val cadenceSourceLabel: String = "--",

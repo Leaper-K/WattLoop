@@ -414,6 +414,25 @@ class WattLoopViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            bleManager.trainerResistanceEvents.collect { resLevel ->
+                if (_currentScreen.value == AppScreen.RACE && !bleManager.uiState.value.isTreadmill) {
+                    val idx = (resLevel - 1).coerceIn(0, VirtualDrivetrain.GEARS.lastIndex)
+                    _raceSnapshot.update { it.copy(virtualGearIndex = idx) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.absoluteGearEvents.collect { gearVal ->
+                if (_currentScreen.value == AppScreen.RACE && !bleManager.uiState.value.isTreadmill) {
+                    val norm = ((gearVal + 15f) / 25f).coerceIn(0f, 1f)
+                    val idx = (norm * VirtualDrivetrain.GEARS.lastIndex).toInt()
+                        .coerceIn(0, VirtualDrivetrain.GEARS.lastIndex)
+                    val label = if (gearVal > 0) "+$gearVal" else "$gearVal"
+                    _raceSnapshot.update { it.copy(virtualGearIndex = idx, trainerGearLabel = label) }
+                }
+            }
+        }
     }
 
     private fun autoFlushStravaQueueIfConnected() {
@@ -562,7 +581,7 @@ class WattLoopViewModel(
         val current = _raceSnapshot.value
         val nextGear = VirtualDrivetrain.shift(current.virtualGearIndex, delta)
         if (nextGear == current.virtualGearIndex) return
-        _raceSnapshot.update { it.copy(virtualGearIndex = nextGear) }
+        _raceSnapshot.update { it.copy(virtualGearIndex = nextGear, trainerGearLabel = null) }
         soundtrackEngine.triggerShiftClick()
         if (bleState.value.connectionState == BleConnectionState.CONNECTED) {
             val gearOffset = VirtualDrivetrain.ftmsGradeOffsetPercent(nextGear)

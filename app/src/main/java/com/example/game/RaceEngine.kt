@@ -90,6 +90,7 @@ data class RaceSnapshot(
     val playerSteerNormalized: Float = 0f,
     val playerBoostRemainingSec: Float = 0f,
     val virtualGearIndex: Int = VirtualDrivetrain.DEFAULT_GEAR_INDEX,
+    val trainerGearLabel: String? = null,
     val isVoiceMuted: Boolean = false,
     val isVoiceSpeaking: Boolean = false,
     val activeBannerText: String? = null,

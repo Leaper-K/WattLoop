@@ -440,7 +440,7 @@ fun RaceScreen(
                         color = Color(0xFF94A3B8)
                     )
                     Text(
-                        text = "${currentGear.index}",
+                        text = snapshot.trainerGearLabel ?: "${currentGear.index}",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,

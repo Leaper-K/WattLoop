@@ -32,6 +32,12 @@ object FtmsUuids {
     val STEERING_CONTROL_POINT_CHAR: UUID = UUID.fromString("347b0031-7635-408b-8918-8ff3949ce592")
     val STEERING_CHALLENGE_CHAR: UUID = UUID.fromString("347b0032-7635-408b-8918-8ff3949ce592")
 
+    // ThinkRider XXPro Virtual Cog Gear notification characteristic
+    val THINKRIDER_GEAR_CHAR: UUID = UUID.fromString("0000fd09-0000-1000-8000-00805f9b34fb")
+
+    // Wahoo KICKR / KICKR Snap legacy proprietary control point inside CPS (0x1818)
+    val WAHOO_CONTROL_POINT: UUID = UUID.fromString("A026E005-0A7D-4AB3-97FA-F1500F9FEB8B")
+
     val CCC_DESCRIPTOR: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 }
 
@@ -80,6 +86,18 @@ sealed class FitnessMachineStatus {
 object FtmsProtocol {
 
     fun requestControlPacket(): ByteArray = byteArrayOf(0x00)
+
+    /**
+     * Parses ThinkRider XXPro virtual cog notification on 0xFD09:
+     * [D9, 06, 17, 0C, <signed-gear>, <checksum>] -> returns signed gear value (e.g. -15..+10).
+     */
+    fun parseThinkRiderVirtualGear(bytes: ByteArray): Int? {
+        if (bytes.size < 6) return null
+        val b0 = bytes[0].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        if (b0 != 0xD9 || b2 != 0x17) return null
+        return bytes[4].toInt() // signed int8 (-128..127)
+    }
 
     fun startOrResumePacket(): ByteArray = byteArrayOf(0x07)
 
@@ -151,6 +169,39 @@ object FtmsProtocol {
             (clamped and 0xFF).toByte(),
             ((clamped shr 8) and 0xFF).toByte()
         )
+    }
+
+    // Wahoo KICKR / KICKR Snap legacy CPS Control Point (A026E005) packets
+    fun wahooUnlockPacket(): ByteArray =
+        byteArrayOf(0x20, 0xEE.toByte(), 0xFC.toByte())
+
+    fun wahooSimModeInitPacket(weightKg: Float = 75f): ByteArray {
+        val wRaw = (weightKg.coerceIn(30f, 200f) * 100f).roundToInt()
+        val crrRaw = 40 // 0.0040
+        val cwRaw = 510 // 0.51 kg/m
+        return byteArrayOf(
+            0x43,
+            (wRaw and 0xFF).toByte(), ((wRaw shr 8) and 0xFF).toByte(),
+            (crrRaw and 0xFF).toByte(), ((crrRaw shr 8) and 0xFF).toByte(),
+            (cwRaw and 0xFF).toByte(), ((cwRaw shr 8) and 0xFF).toByte()
+        )
+    }
+
+    fun wahooSetGradePacket(gradePercent: Float): ByteArray {
+        val grade = gradePercent.coerceIn(-20f, 25f) / 100f
+        val raw = ((grade + 1f) * 32768f).roundToInt().coerceIn(0, 65535)
+        return byteArrayOf(0x46, (raw and 0xFF).toByte(), ((raw shr 8) and 0xFF).toByte())
+    }
+
+    fun wahooSetTargetPowerPacket(targetWatts: Int): ByteArray {
+        val w = targetWatts.coerceIn(0, 1500)
+        return byteArrayOf(0x42, (w and 0xFF).toByte(), ((w shr 8) and 0xFF).toByte())
+    }
+
+    fun wahooSetResistancePacket(level: Float): ByteArray {
+        val frac = ((level.coerceIn(1f, 20f) - 1f) / 19f).coerceIn(0f, 1f)
+        val raw = (frac * 16384f).roundToInt().coerceIn(0, 16384)
+        return byteArrayOf(0x40, (raw and 0xFF).toByte(), ((raw shr 8) and 0xFF).toByte())
     }
 
     fun parseIndoorBikeData(bytes: ByteArray): ParsedIndoorBikeData? {

@@ -54,6 +54,14 @@ class BleTrainerManager(
     private val _shiftEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
     val shiftEvents: SharedFlow<Int> = _shiftEvents.asSharedFlow()
 
+    /** Emits resistance-level changes reported directly by the trainer (e.g. ThinkRider XXPro virtual cog remote). */
+    private val _trainerResistanceEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val trainerResistanceEvents: SharedFlow<Int> = _trainerResistanceEvents.asSharedFlow()
+
+    /** Emits 0-based absolute virtual gear index reported by ThinkRider XXPro (0xFD09). */
+    private val _absoluteGearEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val absoluteGearEvents: SharedFlow<Int> = _absoluteGearEvents.asSharedFlow()
+
     /** FTMS Fitness Machine Status events (safety key, console stop/start, target changes, control lost). */
     private val _machineStatusEvents = MutableSharedFlow<FitnessMachineStatus>(extraBufferCapacity = 16)
     val machineStatusEvents: SharedFlow<FitnessMachineStatus> = _machineStatusEvents.asSharedFlow()
@@ -67,6 +75,7 @@ class BleTrainerManager(
     private var steeringGatt: BluetoothGatt? = null
     private var lastShifterEventMs = 0L
     private var controlPointChar: BluetoothGattCharacteristic? = null
+    private var wahooControlChar: BluetoothGattCharacteristic? = null
     private val steeringOpQueue = ArrayDeque<GattOp>()
     private var steeringOpInFlight = false
     private var steeringControlChar: BluetoothGattCharacteristic? = null
@@ -477,6 +486,7 @@ class BleTrainerManager(
         opQueue.clear()
         opInFlight = false
         controlPointChar = null
+        wahooControlChar = null
         resistanceOpcodeUnsupported = false
         lastDesiredErgWatts = null
         lastDesiredResistanceLevel = null
@@ -1092,7 +1102,9 @@ class BleTrainerManager(
         val state = _uiState.value
         if (state.connectionState != BleConnectionState.CONNECTED) return
         if (state.isTreadmill) return // bike simulation opcode is not meaningful for a treadmill
-        val cp = controlPointChar ?: return
+        val cp = controlPointChar
+        val wahooCp = wahooControlChar
+        if (cp == null && wahooCp == null) return
 
         val now = System.currentTimeMillis()
         val gradeDelta = if (lastSentGrade.isNaN()) 999f else kotlin.math.abs(gradePercent - lastSentGrade)
@@ -1104,10 +1116,17 @@ class BleTrainerManager(
         lastDesiredResistanceLevel = null
         lastGradeSentTimeMs = now
         lastSentGrade = gradePercent
-        val packet = FtmsProtocol.buildSimulationParametersPacket(gradePercent)
-        ensureControlQueued(cp)
-        removePendingCpOpcode(0x11.toByte())
-        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
+        val packet = if (cp != null) {
+            val pkt = FtmsProtocol.buildSimulationParametersPacket(gradePercent)
+            ensureControlQueued(cp)
+            removePendingCpOpcode(0x11.toByte())
+            enqueueOp(GattOp.WriteCharacteristic(cp, pkt, awaitCpIndication = true))
+            pkt
+        } else {
+            val pkt = FtmsProtocol.wahooSetGradePacket(gradePercent)
+            enqueueOp(GattOp.WriteCharacteristic(wahooCp!!, pkt, awaitCpIndication = false))
+            pkt
+        }
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
@@ -1126,16 +1145,25 @@ class BleTrainerManager(
         val state = _uiState.value
         if (state.connectionState != BleConnectionState.CONNECTED) return
         if (state.isTreadmill) return
-        val cp = controlPointChar ?: return
+        val cp = controlPointChar
+        val wahooCp = wahooControlChar
+        if (cp == null && wahooCp == null) return
 
         val clamped = targetWatts.coerceIn(0, 1500)
         lastDesiredErgWatts = clamped
         lastDesiredResistanceLevel = null
         lastSentGrade = Float.NaN
-        val packet = FtmsProtocol.buildTargetPowerPacket(clamped)
-        ensureControlQueued(cp)
-        removePendingCpOpcode(0x05.toByte())
-        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
+        val packet = if (cp != null) {
+            val pkt = FtmsProtocol.buildTargetPowerPacket(clamped)
+            ensureControlQueued(cp)
+            removePendingCpOpcode(0x05.toByte())
+            enqueueOp(GattOp.WriteCharacteristic(cp, pkt, awaitCpIndication = true))
+            pkt
+        } else {
+            val pkt = FtmsProtocol.wahooSetTargetPowerPacket(clamped)
+            enqueueOp(GattOp.WriteCharacteristic(wahooCp!!, pkt, awaitCpIndication = false))
+            pkt
+        }
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
@@ -1154,22 +1182,31 @@ class BleTrainerManager(
         val state = _uiState.value
         if (state.connectionState != BleConnectionState.CONNECTED) return
         if (state.isTreadmill) return
-        val cp = controlPointChar ?: return
+        val cp = controlPointChar
+        val wahooCp = wahooControlChar
+        if (cp == null && wahooCp == null) return
 
         val clamped = level.coerceIn(1f, 20f)
         lastDesiredErgWatts = null
         lastDesiredResistanceLevel = clamped
         lastSentGrade = Float.NaN
 
-        val packet = if (resistanceOpcodeUnsupported) {
-            val equivGrade = ((clamped - 4f) * 0.9f).coerceIn(-4f, 15f)
-            FtmsProtocol.buildSimulationParametersPacket(equivGrade)
+        val packet = if (cp != null) {
+            val pkt = if (resistanceOpcodeUnsupported) {
+                val equivGrade = ((clamped - 4f) * 0.9f).coerceIn(-4f, 15f)
+                FtmsProtocol.buildSimulationParametersPacket(equivGrade)
+            } else {
+                FtmsProtocol.buildTargetResistancePacket(clamped)
+            }
+            ensureControlQueued(cp)
+            removePendingCpOpcode(pkt[0])
+            enqueueOp(GattOp.WriteCharacteristic(cp, pkt, awaitCpIndication = true))
+            pkt
         } else {
-            FtmsProtocol.buildTargetResistancePacket(clamped)
+            val pkt = FtmsProtocol.wahooSetResistancePacket(clamped)
+            enqueueOp(GattOp.WriteCharacteristic(wahooCp!!, pkt, awaitCpIndication = false))
+            pkt
         }
-        ensureControlQueued(cp)
-        removePendingCpOpcode(packet[0])
-        enqueueOp(GattOp.WriteCharacteristic(cp, packet, awaitCpIndication = true))
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
@@ -1412,12 +1449,14 @@ class BleTrainerManager(
 
             val cscChar = activeGatt.getService(FtmsUuids.CSC_SERVICE)
                 ?.getCharacteristic(FtmsUuids.CSC_MEASUREMENT)
-            val cpsChar = activeGatt.getService(FtmsUuids.CPS_SERVICE)
-                ?.getCharacteristic(FtmsUuids.CPS_MEASUREMENT)
+            val cpsService = activeGatt.getService(FtmsUuids.CPS_SERVICE)
+            val cpsChar = cpsService?.getCharacteristic(FtmsUuids.CPS_MEASUREMENT)
+            val wahooChar = cpsService?.getCharacteristic(FtmsUuids.WAHOO_CONTROL_POINT)
             val hrmChar = activeGatt.getService(FtmsUuids.HEART_RATE_SERVICE)
                 ?.getCharacteristic(FtmsUuids.HEART_RATE_MEASUREMENT)
 
             controlPointChar = cpChar
+            wahooControlChar = wahooChar
 
             scope.launch(Dispatchers.Main) {
                 cpIndicationTimeoutJob?.cancel()
@@ -1432,6 +1471,37 @@ class BleTrainerManager(
                 if (cscChar != null) enqueueOp(GattOp.EnableNotification(cscChar, false))
                 if (cpsChar != null) enqueueOp(GattOp.EnableNotification(cpsChar, false))
                 if (hrmChar != null) enqueueOp(GattOp.EnableNotification(hrmChar, false))
+
+                // Subscribe to any vendor-specific notify/indicate characteristics on smart trainers (e.g. ThinkRider XXPro)
+                if (!isTreadmill) {
+                    val stdServices = setOf(
+                        "00001800", "00001801", "0000180a", "0000180f",
+                        "00001826", "00001816", "00001818", "0000180d", "00001812"
+                    )
+                    val vendorChars = mutableListOf<String>()
+                    for (svc in activeGatt.services) {
+                        val prefix = svc.uuid.toString().lowercase().take(8)
+                        if (prefix in stdServices) continue
+                        for (ch in svc.characteristics) {
+                            val props = ch.properties
+                            val canNotify = (props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                            val canIndicate = (props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                            if (canNotify || canIndicate) {
+                                enqueueOp(GattOp.EnableNotification(ch, canIndicate && !canNotify))
+                                vendorChars += ch.uuid.toString().take(8)
+                            }
+                        }
+                    }
+                    if (vendorChars.isNotEmpty()) {
+                        Log.d(tag, "Subscribed vendor chars: $vendorChars")
+                        _uiState.update { s ->
+                            s.copy(telemetry = s.telemetry.copy(
+                                trainerDiagHex = "Vendor: ${vendorChars.joinToString(",")}"
+                            ))
+                        }
+                    }
+                }
+
                 if (cpChar != null) {
                     enqueueOp(GattOp.EnableNotification(cpChar, true))
                     enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.requestControlPacket(), awaitCpIndication = true))
@@ -1439,16 +1509,26 @@ class BleTrainerManager(
                     if (!isTreadmill) {
                         enqueueOp(GattOp.WriteCharacteristic(cpChar, FtmsProtocol.startOrResumePacket(), awaitCpIndication = true))
                     }
+                } else if (wahooChar != null && !isTreadmill) {
+                    val props = wahooChar.properties
+                    val canInd = (props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                    val canNot = (props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                    if (canInd || canNot) {
+                        enqueueOp(GattOp.EnableNotification(wahooChar, canInd))
+                    }
+                    enqueueOp(GattOp.WriteCharacteristic(wahooChar, FtmsProtocol.wahooUnlockPacket(), awaitCpIndication = false))
+                    enqueueOp(GattOp.WriteCharacteristic(wahooChar, FtmsProtocol.wahooSimModeInitPacket(), awaitCpIndication = false))
                 }
 
-                val hasResistance = cpChar != null
+                val hasResistance = cpChar != null || (wahooChar != null && !isTreadmill)
                 _uiState.update {
                     it.copy(
                         supportsResistanceControl = hasResistance && !isTreadmill,
                         statusMessage = when {
                             isTreadmill && hasResistance -> "FTMS Treadmill active (Speed & Incline control ready)"
                             isTreadmill -> "FTMS Treadmill connected (read-only)"
-                            hasResistance -> "FTMS Smart Trainer active (ERG & Incline Ready)"
+                            cpChar != null -> "FTMS Smart Trainer active (ERG & Incline Ready)"
+                            wahooChar != null -> "Wahoo CPS Trainer active (ERG & Incline Ready)"
                             else -> "BLE Cycling Sensor active"
                         }
                     )
@@ -1513,6 +1593,11 @@ class BleTrainerManager(
         when (uuid) {
             FtmsUuids.INDOOR_BIKE_DATA -> {
                 val parsed = FtmsProtocol.parseIndoorBikeData(bytes) ?: return
+                val prevRes = _uiState.value.telemetry.resistanceLevel
+                val newRes = parsed.resistanceLevel
+                if (newRes != null && newRes != prevRes && newRes > 0) {
+                    _trainerResistanceEvents.tryEmit(newRes)
+                }
                 _uiState.update { state ->
                     val current = state.telemetry
                     val (resolvedCadence, sourceLabel) = crankTracker.resolvePreferredCadence(
@@ -1562,6 +1647,8 @@ class BleTrainerManager(
             }
 
             FtmsUuids.FTMS_STATUS -> {
+                val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                _uiState.update { it.copy(telemetry = it.telemetry.copy(trainerDiagHex = "2ADA: [$hex]")) }
                 val status = FtmsProtocol.parseFitnessMachineStatus(bytes) ?: return
                 if (status is FitnessMachineStatus.ControlPermissionLost) {
                     _uiState.update {
@@ -1705,6 +1792,36 @@ class BleTrainerManager(
                         telemetry = state.telemetry.copy(
                             heartRateBpm = bpm,
                             lastHrmPacketMillis = now
+                        )
+                    )
+                }
+            }
+
+            FtmsUuids.THINKRIDER_GEAR_CHAR -> {
+                val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                val gearVal = FtmsProtocol.parseThinkRiderVirtualGear(bytes)
+                Log.d(tag, "ThinkRider 0xFD09 [$hex] -> gear=$gearVal")
+                if (gearVal != null) {
+                    _absoluteGearEvents.tryEmit(gearVal)
+                    val label = if (gearVal > 0) "+$gearVal" else "$gearVal"
+                    _uiState.update { state ->
+                        state.copy(
+                            telemetry = state.telemetry.copy(
+                                trainerDiagHex = "XXPro Gear $label"
+                            )
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                val shortId = uuid.toString().take(8)
+                val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                Log.d(tag, "Vendor packet [$shortId]: $hex")
+                _uiState.update { state ->
+                    state.copy(
+                        telemetry = state.telemetry.copy(
+                            trainerDiagHex = "$shortId: [$hex]"
                         )
                     )
                 }

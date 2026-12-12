@@ -180,6 +180,11 @@ fun BleScannerSheet(
                                 "%+.1f%%".format(bleState.telemetry.lastSentGradePercent)
                             )
                         }
+                        Text(
+                            text = "RES: ${bleState.telemetry.resistanceLevel}  •  ${bleState.telemetry.trainerDiagHex}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
