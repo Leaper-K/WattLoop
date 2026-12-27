@@ -139,7 +139,13 @@ fun RaceScreen(
     onExitToPaddock: () -> Unit
 ) {
     BackHandler {
-        onExitToPaddock()
+        if (snapshot.isFinished) {
+            onExitToPaddock()
+        } else if (!snapshot.isPaused) {
+            onTogglePause()
+        }
+        // While already paused, system Back is ignored so an accidental double-swipe
+        // never drops the session; the rider chooses Resume or Back to Paddock explicitly.
     }
 
     val configuration = LocalConfiguration.current
@@ -1417,11 +1423,14 @@ private fun PauseOverlay(
                     onClick = onResume,
                     colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = InkNavy),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("race_resume_button")
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Resume")
+                    Text("Resume", fontWeight = FontWeight.Bold)
                 }
                 if (isFreeRide) {
                     Button(
@@ -1450,7 +1459,10 @@ private fun PauseOverlay(
                 OutlinedButton(
                     onClick = onExit,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("race_exit_to_paddock_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                     Spacer(Modifier.width(6.dp))

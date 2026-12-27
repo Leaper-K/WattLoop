@@ -208,6 +208,32 @@ class WattLoopCoreTest {
     }
 
     @Test
+    fun rampTestEngine_togglePause_freezesClockAndResumesCleanly() {
+        var state = RampTestEngine.createInitial()
+        repeat(65) {
+            state = RampTestEngine.tickOneSecond(state, state.targetWatts, 90, 148, autoFailOnDrop = true)
+        }
+        assertEquals(65, state.elapsedSeconds)
+        assertEquals(120, state.targetWatts)
+
+        state = RampTestEngine.togglePause(state)
+        assertTrue(state.isPaused)
+
+        // Ticking while paused must not advance elapsed time or target watts
+        repeat(30) {
+            state = RampTestEngine.tickOneSecond(state, 0, 0, 140, autoFailOnDrop = true)
+        }
+        assertEquals(65, state.elapsedSeconds)
+        assertEquals(120, state.targetWatts)
+
+        // Resuming continues stepping cleanly from exact paused timestamp
+        state = RampTestEngine.togglePause(state)
+        assertTrue(!state.isPaused)
+        state = RampTestEngine.tickOneSecond(state, 120, 90, 150, autoFailOnDrop = true)
+        assertEquals(66, state.elapsedSeconds)
+    }
+
+    @Test
     fun raceEngine_scalesCpuToFtpAndSupports20kmTimeTrialWithGhost() {
         val circuit = CircuitGenerator.generate(seed = 8888L, biome = CircuitBiome.SUNNY_TOYBOX)
         val profile = RiderProfile(nickname = "Alex", ftpWatts = 300)

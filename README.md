@@ -1,4 +1,4 @@
-# WattLoop (v2.1)
+# WattLoop (v2.1.4)
 
 **WattLoop** is an Android indoor smart-bike trainer racing game and structured ERG training app built with Kotlin and Jetpack Compose. Connect a Bluetooth smart trainer (FTMS), standalone crank cadence/power sensor, heart rate monitor, and BLE virtual shifter—or ride in manual mode—to race AI pelotons, train with AI-built ERG intervals, and join live online lobbies across stylized cartoon circuits.
 
@@ -101,6 +101,7 @@ WattLoop was iteratively designed and built through natural-language prompts, st
 
 ## Documentation
 - **[Basic User Guide (`USER_GUIDE.md`)](USER_GUIDE.md)** — Setup, sensors, controls, modes, ERG workouts, music/playlists, and Strava sync.
+- **[Design Specification Sheet (`DESIGN_SHEET.md`)](DESIGN_SHEET.md)** & **[Visual PDF Spec (`WattLoop_Design_Sheet.pdf`)](WattLoop_Design_Sheet.pdf)** — Token-level color swatches, bundled font scale, translucent HUD glass specs, floating Ride Start CTA blueprint, and session Back-button pause UX.
 - **[Style Guide (`STYLE_GUIDE.md`)](STYLE_GUIDE.md)** — Color palette, typography, card/button standards, layout rules, and world/tone guidelines.
 - **[Next Update Backlog (`NEXT_IMPROVEMENTS.md`)](NEXT_IMPROVEMENTS.md)** — Queued UI & gameplay polish items.
 

@@ -1270,7 +1270,7 @@ class WattLoopViewModel(
             while (isActive) {
                 delay(1000L)
                 val current = _rampTestState.value
-                if (!current.isRunning || current.isFinished) continue
+                if (!current.isRunning || current.isPaused || current.isFinished) continue
 
                 val ble = bleState.value
                 val isBleConnected = ble.connectionState == BleConnectionState.CONNECTED ||
@@ -1332,6 +1332,18 @@ class WattLoopViewModel(
                     }
                     break
                 }
+            }
+        }
+    }
+
+    fun toggleRampTestPause() {
+        val updated = RampTestEngine.togglePause(_rampTestState.value)
+        _rampTestState.value = updated
+        if (bleState.value.connectionState == BleConnectionState.CONNECTED && updated.isRunning && !updated.isFinished) {
+            if (updated.isPaused) {
+                bleManager.updateSimulatedIncline(0f, forceSend = true)
+            } else {
+                bleManager.setTargetPowerWatts(updated.targetWatts)
             }
         }
     }

@@ -51,24 +51,29 @@ Defined in `app/src/main/java/com/example/ui/theme/Type.kt` using three bundled 
 ## 3. Shape, Borders & Elevation
 
 - **Hero & Feature Cards:** `RoundedCornerShape(18.dp–22.dp)` with a `1.dp–2.dp` border (`InkNavy` / `OutlineStroke` on light cards; active zone color or `VoltLime` / `SkyCyan` on dark hero cards).
-- **Action Buttons:** `RoundedCornerShape(12.dp–14.dp)`, `42.dp–48.dp` height (`58.dp` for sticky bottom launch CTAs).
+- **Translucent HUD Glass Pods & Floating Launch CTA:** `InkNavy.copy(alpha = 0.84f..0.88f)` (`#D6141821`–`#E0141821`), `RoundedCornerShape(16.dp–20.dp)`, `1.2.dp–1.8.dp` border (`#3DFFFFFF` translucent white on passive telemetry pods; `VoltLime` `#C8F526` on the floating `58.dp` Paddock Ride Start pod), floating inside a transparent `Box` with `0.dp` shadow slab.
+- **Action Buttons:** `RoundedCornerShape(12.dp–14.dp)`, `42.dp–48.dp` height (`58.dp` for floating bottom launch CTAs).
 - **Pills & Status Badges:** `RoundedCornerShape(8.dp–10.dp)` with uppercase `JetBrains Mono` (`10sp–11sp`).
 
 ---
 
 ## 4. Layout & Responsive Rules
 
-1. **Non-Overlapping Sticky CTAs:**
-   - Place scrollable content (`LazyColumn` with `Modifier.weight(1f)`) above a dedicated bottom `Surface` inside a `Column`, rather than floating over content inside a `Box`.
-2. **No Button Text Wrapping or Clipping:**
+1. **Transparent Floating Bottom CTAs with Full Scroll Clearance:**
+   - Float primary launch CTAs (such as Paddock's `start_race_button`) at `Alignment.BottomCenter` inside a **transparent** `Box` (`Color.Transparent`, zero solid background bar) using translucent HUD-pod styling (`InkNavy @ 84%` + `1.8.dp` `VoltLime` border), and give the underlying `LazyColumn` `bottom = 104.dp` `contentPadding` so cards glide behind the pod while scrolling completely clear at the bottom.
+2. **Accidental Back-Button Session Protection:**
+   - Never exit an unfinished ride, workout, ramp test, or treadmill run on system Back (`BackHandler`) or top-left Back-arrow taps. Pressing Back during an active session must **pause** the session (staying paused on repeated Back presses) and display a modal Pause overlay with a primary `VoltLime` **Resume** action alongside explicit **End & Save** and **Discard / Exit** choices.
+3. **No Button Text Wrapping or Clipping:**
    - Always override Material 3's wide default horizontal padding on row buttons with `contentPadding = PaddingValues(horizontal = 6.dp..10.dp, vertical = 4.dp)` and `maxLines = 1, softWrap = false`.
-3. **Aligned Telemetry Columns:**
+4. **Aligned Telemetry Columns:**
    - Side-by-side primary readouts (e.g., `ERG TARGET` vs. `ACTUAL POWER`) must use `verticalAlignment = Alignment.Top` and equal `Modifier.weight(1f)` columns so numbers share a horizontal baseline even when one side has a status line underneath.
    - Multi-metric rows (`CADENCE`, `AVG SPD`, `HR`, `DIST`) use `Modifier.weight(1f)` per cell with the unit (`RPM`, `km/h`, `BPM`, `km`) on a dedicated line below the numeric value.
-4. **Single-Screen Active Session Fit:**
+5. **Single-Screen Active Session Fit:**
    - Active workout/run HUDs must fit cleanly inside `statusBarsPadding()` and `navigationBarsPadding()` on standard portrait phones without requiring scrolling.
-5. **Unobstructed Race Corridor:**
+6. **Unobstructed Race Corridor:**
    - Keep the central road clear during races using split Left/Right corner HUD pods and a right-edge vertical `1–14` gear shifter.
+
+> See [`DESIGN_SHEET.md`](DESIGN_SHEET.md) and [`WattLoop_Design_Sheet.pdf`](WattLoop_Design_Sheet.pdf) for the complete token-level color, font, HUD translucency, and component specification sheet.
 
 ---
 

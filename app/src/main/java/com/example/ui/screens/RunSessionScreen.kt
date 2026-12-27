@@ -42,6 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -102,8 +106,15 @@ fun RunSessionScreen(
     onOpenMusicPlayer: () -> Unit,
     onExit: () -> Unit
 ) {
+    var showExitPauseMenu by remember { mutableStateOf(false) }
+
     BackHandler {
-        if (state.isFinished) onExit() else if (!state.isPaused) onTogglePause()
+        if (state.isFinished) {
+            onExit()
+        } else {
+            if (!state.isPaused) onTogglePause()
+            showExitPauseMenu = true
+        }
     }
 
     // Keep the display awake for the whole run
@@ -132,8 +143,18 @@ fun RunSessionScreen(
                 modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onExit) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Exit run", tint = Color.White)
+                IconButton(
+                    onClick = {
+                        if (state.isFinished) {
+                            onExit()
+                        } else {
+                            if (!state.isPaused) onTogglePause()
+                            showExitPauseMenu = true
+                        }
+                    },
+                    modifier = Modifier.testTag("run_back_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Pause or exit run", tint = Color.White)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(state.workout.title, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
@@ -345,6 +366,90 @@ fun RunSessionScreen(
                     onUploadToStrava = onUploadToStrava,
                     onExit = onExit
                 )
+            }
+        }
+
+        if (showExitPauseMenu && !state.isFinished) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB80A0E17)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.8.dp, VoltLime),
+                    color = InkNavy.copy(alpha = 0.96f),
+                    modifier = Modifier
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .padding(24.dp)
+                        .testTag("run_pause_overlay")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Run Paused",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "${state.workout.title} • ${RunMath.formatDuration(state.elapsedSec)} elapsed",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = SessionMuted,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = {
+                                showExitPauseMenu = false
+                                if (state.isPaused && state.resumeCountdown == 0) {
+                                    onTogglePause()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = InkNavy),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("run_resume_from_overlay_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Resume Run", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = {
+                                showExitPauseMenu = false
+                                onFinishNow()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CoralClimb, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("End & Save Run", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showExitPauseMenu = false
+                                onExit()
+                            },
+                            border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("run_discard_exit_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Discard & Exit to Run Hub", color = Color.White)
+                        }
+                    }
+                }
             }
         }
     }

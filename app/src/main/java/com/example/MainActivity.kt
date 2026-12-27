@@ -583,6 +583,7 @@ fun WattLoopApp(
                     bleState = bleState,
                     manualInput = manualInput,
                     onManualEffortChange = viewModel::setManualEffortWatts,
+                    onTogglePause = viewModel::toggleRampTestPause,
                     onFinishNow = viewModel::finishRampTestNow,
                     onSaveFtpAndExit = viewModel::saveRampTestFtpAndExit,
                     onDiscardAndExit = viewModel::exitRampTest

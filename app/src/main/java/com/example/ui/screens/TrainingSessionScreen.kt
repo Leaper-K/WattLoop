@@ -87,7 +87,11 @@ fun TrainingSessionScreen(
     onExit: () -> Unit
 ) {
     BackHandler {
-        if (state.isFinished) onExit() else onTogglePause()
+        if (state.isFinished) {
+            onExit()
+        } else if (!state.isPaused) {
+            onTogglePause()
+        }
     }
 
     val isPowerSensorConnected = bleState.connectionState == BleConnectionState.CONNECTED ||
@@ -124,8 +128,13 @@ fun TrainingSessionScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = onExit) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Exit workout", tint = Color.White)
+                    IconButton(
+                        onClick = {
+                            if (state.isFinished) onExit() else if (!state.isPaused) onTogglePause()
+                        },
+                        modifier = Modifier.testTag("training_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Pause or exit workout", tint = Color.White)
                     }
                     Column {
                         Text(
@@ -580,6 +589,100 @@ fun TrainingSessionScreen(
                             Text("Back to Training Hub", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+            }
+        }
+
+        if (state.isPaused && !state.isFinished) {
+            TrainingPauseOverlay(
+                workoutTitle = state.workout.title,
+                elapsedFormatted = TrainingZones.formatDuration(state.elapsedSeconds),
+                remainingFormatted = TrainingZones.formatDuration(state.totalRemainingSeconds),
+                onResume = onTogglePause,
+                onFinishAndSave = onFinishEarly,
+                onDiscardAndExit = onExit
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrainingPauseOverlay(
+    workoutTitle: String,
+    elapsedFormatted: String,
+    remainingFormatted: String,
+    onResume: () -> Unit,
+    onFinishAndSave: () -> Unit,
+    onDiscardAndExit: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xB80A0E17)),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.8.dp, VoltLime),
+            colors = CardDefaults.cardColors(containerColor = InkNavy.copy(alpha = 0.96f)),
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .fillMaxWidth()
+                .padding(24.dp)
+                .testTag("training_pause_overlay")
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Workout Paused",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White
+                )
+                Text(
+                    text = "$workoutTitle • $elapsedFormatted elapsed ($remainingFormatted left)",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    color = Color(0xFF94A3B8)
+                )
+                Button(
+                    onClick = onResume,
+                    colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = InkNavy),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("training_resume_button")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Resume Workout", fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = onFinishAndSave,
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralClimb, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("training_finish_from_pause_button")
+                ) {
+                    Text("End & Save Workout", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onDiscardAndExit,
+                    border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("training_discard_exit_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Discard & Exit to Hub", color = Color.White)
                 }
             }
         }

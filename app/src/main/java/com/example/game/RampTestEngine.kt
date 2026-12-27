@@ -4,6 +4,7 @@ import kotlin.math.roundToInt
 
 data class RampTestState(
     val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
     val isFinished: Boolean = false,
     val elapsedSeconds: Int = 0,
     val currentStepIndex: Int = 0,
@@ -38,6 +39,19 @@ object RampTestEngine {
         stepHistoryWatts = listOf(START_WATTS)
     )
 
+    fun togglePause(state: RampTestState): RampTestState {
+        if (!state.isRunning || state.isFinished) return state
+        val pausedNow = !state.isPaused
+        return state.copy(
+            isPaused = pausedNow,
+            statusNote = if (pausedNow) {
+                "Ramp test paused at ${state.targetWatts} W — tap Resume to continue."
+            } else {
+                "Step ${state.stepNumber}: Hold ${state.targetWatts} W (+20W in ${state.stepSecondsRemaining}s)"
+            }
+        )
+    }
+
     fun tickOneSecond(
         state: RampTestState,
         measuredWatts: Int,
@@ -45,7 +59,7 @@ object RampTestEngine {
         measuredHrBpm: Int,
         autoFailOnDrop: Boolean
     ): RampTestState {
-        if (!state.isRunning || state.isFinished) return state
+        if (!state.isRunning || state.isPaused || state.isFinished) return state
 
         val nextElapsed = state.elapsedSeconds + 1
         val nextStepIdx = (nextElapsed / STEP_DURATION_SEC)
@@ -112,6 +126,7 @@ object RampTestEngine {
         val ftp = (peak1Min * 0.75f).roundToInt().coerceIn(80, 500)
         return state.copy(
             isRunning = false,
+            isPaused = false,
             isFinished = true,
             best1MinAvgWatts = peak1Min,
             calculatedFtpWatts = ftp,

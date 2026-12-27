@@ -152,16 +152,14 @@ fun PaddockScreen(
     onClearRecords: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
         LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -377,50 +375,60 @@ fun PaddockScreen(
             }
         }
 
-        // Sticky bottom Launch CTA
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth()
+        // Floating translucent HUD-pod Launch CTA (transparent backdrop, matching in-race HUD boxes)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
+            Button(
+                onClick = onStartRace,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = InkNavy.copy(alpha = 0.84f),
+                    contentColor = VoltLime
+                ),
+                border = BorderStroke(1.8.dp, VoltLime),
+                shape = RoundedCornerShape(18.dp),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 0.dp,
+                    pressedElevation = 0.dp
+                ),
                 modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                contentAlignment = Alignment.Center
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .testTag("start_race_button")
             ) {
-                Button(
-                    onClick = onStartRace,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VoltLime,
-                        contentColor = InkNavy
-                    ),
-                    border = BorderStroke(2.dp, InkNavy),
-                    shape = RoundedCornerShape(18.dp),
+                Box(
                     modifier = Modifier
-                        .widthIn(max = 760.dp)
-                        .fillMaxWidth()
-                        .height(58.dp)
-                        .testTag("start_race_button")
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(VoltLime),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = when (selectedRaceMode) {
-                            RaceMode.TIME_TRIAL_20KM -> "START 20KM TIME TRIAL"
-                            RaceMode.POINTS_RACE_5LAPS -> "START 25KM POINTS RACE"
-                            RaceMode.KOM_CHALLENGE -> "START KOM CHALLENGE"
-                            RaceMode.FREE_RIDE -> "START FREE RIDE"
-                            RaceMode.CIRCUIT_5KM -> "START 5KM RACE"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        tint = InkNavy,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = when (selectedRaceMode) {
+                        RaceMode.TIME_TRIAL_20KM -> "START 20KM TIME TRIAL"
+                        RaceMode.POINTS_RACE_5LAPS -> "START 25KM POINTS RACE"
+                        RaceMode.KOM_CHALLENGE -> "START KOM CHALLENGE"
+                        RaceMode.FREE_RIDE -> "START FREE RIDE"
+                        RaceMode.CIRCUIT_5KM -> "START 5KM RACE"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = VoltLime,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

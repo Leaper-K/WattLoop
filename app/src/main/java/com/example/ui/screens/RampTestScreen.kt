@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,12 +67,17 @@ fun RampTestScreen(
     bleState: BleUiState,
     manualInput: ManualPedalInput,
     onManualEffortChange: (Int) -> Unit,
+    onTogglePause: () -> Unit = {},
     onFinishNow: () -> Unit,
     onSaveFtpAndExit: (Int) -> Unit,
     onDiscardAndExit: () -> Unit
 ) {
     BackHandler {
-        onDiscardAndExit()
+        if (state.isFinished) {
+            onDiscardAndExit()
+        } else if (!state.isPaused) {
+            onTogglePause()
+        }
     }
 
     val isBleConnected = bleState.connectionState == BleConnectionState.CONNECTED
@@ -102,12 +108,14 @@ fun RampTestScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(
-                        onClick = onDiscardAndExit,
+                        onClick = {
+                            if (state.isFinished) onDiscardAndExit() else if (!state.isPaused) onTogglePause()
+                        },
                         modifier = Modifier.testTag("ramp_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Exit ramp test",
+                            contentDescription = "Pause or exit ramp test",
                             tint = Color.White
                         )
                     }
@@ -292,6 +300,80 @@ fun RampTestScreen(
                     Icon(Icons.Rounded.Flag, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Reached Exhaustion — Calculate FTP", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (state.isPaused && !state.isFinished) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB80A0E17)),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.8.dp, VoltLime),
+                    colors = CardDefaults.cardColors(containerColor = InkNavy.copy(alpha = 0.96f)),
+                    modifier = Modifier
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .padding(24.dp)
+                        .testTag("ramp_pause_overlay")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Ramp Test Paused",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Step ${state.stepNumber} • ${state.targetWatts} W target",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            color = Color(0xFF9AA8C4)
+                        )
+                        Button(
+                            onClick = onTogglePause,
+                            colors = ButtonDefaults.buttonColors(containerColor = VoltLime, contentColor = InkNavy),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("ramp_resume_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Resume Ramp Test", fontWeight = FontWeight.Bold)
+                        }
+                        if (state.elapsedSeconds >= 60) {
+                            Button(
+                                onClick = onFinishNow,
+                                colors = ButtonDefaults.buttonColors(containerColor = CoralClimb, contentColor = Color.White),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("End & Calculate FTP", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onDiscardAndExit,
+                            border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("ramp_discard_exit_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Discard & Exit to Paddock", color = Color.White)
+                        }
+                    }
                 }
             }
         }
